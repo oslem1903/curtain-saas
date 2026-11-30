@@ -1,5 +1,5 @@
 // Excel toplu urun aktarimi: gercek .xlsx -> onizleme -> migration 041 RPC (PGlite, RLS acik).
-// Calistirma: npm run test:product-import (PGlite: gerekirse `npm i --no-save @electric-sql/pglite` veya PGLITE_MODULE)
+// Calistirma: npm run test:product-import (farkli bir PGlite kurulumu icin PGLITE_MODULE)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import ExcelJS from "exceljs";
