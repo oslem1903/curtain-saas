@@ -17,8 +17,9 @@ Canlı projeye bağlanmaz. Docker, Supabase CLI ve yerel `psql` gerekir.
 ## Neyi temsil eder, neyi etmez
 
 - Yetki ve abonelik kuralları depodaki SQL dosyalarından yüklenir (024, 025, 023, 026, 027, 029a, 029c, 033, 034, 035,
-  038, 041, 042 ve ürün / tedarikçi politikaları). Temel tablolar `tests/sql/` altındaki "canlıdan derlenmiş kopya" dosyalarıdır.
+  037, 038, 041, 042, 009, 010, fatura modülü ve ürün / tedarikçi politikaları). Temel tablolar `tests/sql/` altındaki "canlıdan derlenmiş kopya" dosyalarıdır.
 - `base_gaps.sql`: `products`, `supplier_transactions` ve `employees` tanımı depoda yoktur; kolonlar istemci kodundan çıkarılmıştır.
   Üretimdeki varsayılan, CHECK ve UNIQUE kısıtları sınanmaz.
+- `base_orders.sql`: sipariş ekranlarının kullandığı sipariş / kalem / montaj / ödeme sütunları da yeniden kurulmuştur.
 - Storage (029b), ödeme kampanyaları (039, 040) ve ürün aktarımıyla ilgisiz tablolar yüklenmez; diğer ekranlar
   bu ortamda 400 / 404 hataları verir.

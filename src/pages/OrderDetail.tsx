@@ -1021,7 +1021,12 @@ export default function OrderDetail() {
         const existingOptions: Record<string, any> = { ...((items.find(x => x.id === editingItemId)?.product_options as Record<string, any> | null) ?? {}) };
         const seg = existingOptions.width_segments;
         if (seg && Number(seg.covered_cm) !== w) delete existingOptions.width_segments;
-        const cleanNote = pNote.trim();
+        // Yeni siparis ekraninin urun adlarindan urettigi not, urun / renk degisince eski rengi gostermesin.
+        // Elle yazilmis notlara dokunulmaz.
+        const autoNote = (...parts: unknown[]) => parts.filter(Boolean).join(" / ");
+        const typedNote = pNote.trim();
+        const wasAuto = !!typedNote && typedNote === autoNote(existingOptions.product_name, existingOptions.model_name, existingOptions.color_name);
+        const cleanNote = wasAuto ? autoNote(pModelName.trim(), pModelName.trim(), pColorName.trim()) : typedNote;
         const finalNote = [cleanNote, photoUrl].filter(Boolean).join("\n");
 
         return {
@@ -1040,6 +1045,8 @@ export default function OrderDetail() {
             profit: computed.profit,
             product_options: {
                 ...existingOptions,
+                // Bu islemde listeden urun / renk secildiyse kalem o urune baglanir.
+                ...(pProductId ? { product_id: pProductId } : {}),
                 ...(pType === "dekoratif_ray" ? { rounded_width_cm: decorativeRail(w).roundedWidth, rounded_height_cm: 0 } : {}),
                 product_name: pModelName.trim() || "",
                 model_name: pModelName.trim() || "",

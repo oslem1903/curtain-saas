@@ -194,6 +194,92 @@ await t("Solo sahibi: tek tedarikci, 10 kartela, 1.000 varyant; gruplama, aktari
     console.log("       siparis ekrani: 20 Mat Stor rengi; Renk 15 secilince alis maliyeti 114");
 }));
 
+await t("Solo siparis (1.0.24 duzeltmesi): muhasebesiz firmada olusturulur; secilen rengin alis fiyati olusturma ve duzenlemede dogru", () => session("arayuz@qa041.test", async (page) => {
+    assert.equal(sql(`select ('accounting' = any(enabled_modules))::text || '/' || package_code from public.companies where id='${UI}';`), "false/solo");
+    // Sunucu bu firmaya fatura yazdirmaz: siparisin kaydolmasi, faturanin gercekten atlandigini gosterir.
+    assert.throws(() => sql(`set request.jwt.claim.sub = '${sql("select id from auth.users where email='arayuz@qa041.test';")}';
+        set request.jwt.claims = '{"sub":"${sql("select id from auth.users where email='arayuz@qa041.test';")}","role":"authenticated"}';
+        set role authenticated; insert into public.invoices(company_id, invoice_type) values ('${UI}', 'sales');`), /PERDEPRO_MODULE_NOT_IN_PACKAGE/);
+    const dialogs: string[] = [];
+    page.on("dialog", (d) => { dialogs.push(d.message()); void d.accept(); });
+    const serverErrors: string[] = [];
+    page.on("response", async (r) => { if (r.status() >= 400 && /\/(orders|order_items|order_payment_plans|order_installments|payments|installation_jobs|employees|company_members|suppliers|products|invoices|supplier_product_prices|rpc\/record_invoice_save)/.test(r.url())) serverErrors.push(`${r.status()} ${r.url().split("/rest/v1/")[1]?.slice(0, 120)}`); });
+    const variant = (n: number) => sql(`select p.id || '|' || p.name from public.products p where p.company_id='${UI}' and p.name like 'Mat Stor · Renk ${n} · Kod % · Kartela: Kartela 01';`).split("|");
+    const [id1] = variant(1), [id15, name15] = variant(15), [id7, name7] = variant(7), [id20, name20] = variant(20);
+    const cost = page.locator('input[placeholder="Alış maliyeti"]').first();
+    const expectValue = async (input: Locator, value: string) => {
+        for (let i = 0; i < 150; i++) { if ((await input.inputValue()) === value) return; await page.waitForTimeout(100); }
+        assert.equal(await input.inputValue(), value);
+    };
+
+    // ---------- Olusturma ----------
+    await page.goto(APP + "#/orders/new");
+    const select = page.locator("select").filter({ has: page.locator(`option[value="${id1}"]`) }).first();
+    await select.waitFor({ timeout: 60000 });
+    await page.locator('input[placeholder="İsim Soyisim"]').fill("QA Solo Musteri");
+    await select.selectOption(id1);
+    await expectValue(cost, "100");
+    await select.selectOption(id15); // renk degistirme
+    await expectValue(cost, "114");
+    await page.getByRole("button", { name: "Teklifi / Siparişi Kaydet" }).first().click();
+    for (let i = 0; i < 300 && /orders\/new/.test(page.url()); i++) await page.waitForTimeout(100);
+    assert.ok(!/orders\/new/.test(page.url()), "siparis kaydedilmedi: " + (await page.locator("main").innerText()).slice(0, 300) + " " + serverErrors.join(" ; "));
+    assert.equal(sql(`select count(*) from public.orders where company_id='${UI}';`), "1");
+    assert.equal(sql(`select count(*) from public.invoices where company_id='${UI}';`), "0");
+    const orderId = sql(`select id from public.orders where company_id='${UI}';`);
+    const item = (id: string) => JSON.parse(sql(`select row_to_json(x) from (select supplier_unit_cost::float8 cost, supplier_total_cost::float8 total, area_m2::float8 area, qty,
+        product_options->>'product_id' product_id, product_options->>'product_name' product_name, product_options->>'model_name' model_name, note from public.order_items where id='${id}') x;`));
+    const firstId = sql(`select id from public.order_items where order_id='${orderId}';`);
+    const created = item(firstId);
+    console.log("       olusturma: " + JSON.stringify(created));
+    assert.deepEqual([created.cost, created.product_id, created.product_name], [114, id15, name15]);
+    assert.equal(created.model_name, name15, "model adi secilen renkle ayni olmali (tedarikci mesajina bu ad girer)");
+    assert.ok(Math.abs(created.total - 114 * created.area * created.qty) < 0.01);
+    assert.equal(sql(`select sum(amount)::float8::text from public.supplier_transactions where order_id='${orderId}' and transaction_type='debt';`), String(created.total));
+
+    // ---------- Duzenleme: yeni satir ----------
+    await page.goto(APP + `#/orders/${orderId}`);
+    const catalog = page.locator("select").filter({ has: page.locator("option", { hasText: "Ürün seç (tedarikçi" }) });
+    await catalog.waitFor({ timeout: 60000 }).catch(async () => assert.fail(
+        "siparis detayi acilmadi: " + (await page.locator("main").innerText()).slice(0, 300).replace(/\n+/g, " ") + " || " + serverErrors.join(" ; ")));
+    const purchase = page.locator('input[placeholder^="Alış maliyeti"]');
+    await catalog.selectOption(id7);
+    await expectValue(purchase, "106");
+    await page.locator('input[placeholder="En (cm) *"]').fill("100");
+    await page.locator('input[placeholder="Boy (cm) *"]').fill("200");
+    await page.getByRole("button", { name: "SATIRA EKLE" }).click();
+    for (let i = 0; i < 150 && sql(`select count(*) from public.order_items where order_id='${orderId}';`) !== "2"; i++) await page.waitForTimeout(100);
+    const secondId = sql(`select id from public.order_items where order_id='${orderId}' and id<>'${firstId}';`);
+    const added = item(secondId);
+    console.log("       yeni satir: " + JSON.stringify(added));
+    assert.deepEqual([added.cost, added.product_name, added.model_name], [106, name7, name7]);
+
+    // ---------- Duzenleme: mevcut satirin rengini degistirme ----------
+    await page.reload();
+    await catalog.waitFor({ timeout: 60000 });
+    await page.locator('button[title="Düzenle"]').first().click(); // ilk satir (Renk 15)
+    await expectValue(purchase, "114");
+    await catalog.selectOption(id20);
+    await expectValue(purchase, "119");
+    await page.getByRole("button", { name: "SATIRI GÜNCELLE" }).click();
+    for (let i = 0; i < 150 && item(firstId).cost !== 119; i++) await page.waitForTimeout(100);
+    const edited = item(firstId);
+    console.log("       duzenlenen satir: " + JSON.stringify(edited));
+    assert.deepEqual([edited.cost, edited.product_name, edited.model_name, edited.product_id], [119, name20, name20, id20]);
+    assert.ok(Math.abs(edited.total - 119 * edited.area * edited.qty) < 0.01);
+    assert.equal(edited.note, `${name20} / ${name20}`, "otomatik not yeni rengi gostermeli");
+    assert.equal(item(secondId).cost, 106);
+    assert.equal(sql(`select count(*) from public.invoices where company_id='${UI}';`), "0");
+
+    // Varyant fiyat kayitlari bozulmadi.
+    assert.equal(uiCounts(), "1001/1001");
+    assert.equal(sql(`select string_agg(unit_cost::int::text || ':' || color_name, ',' order by unit_cost) from public.supplier_product_prices
+        where company_id='${UI}' and collection_name='Kartela 01' and base_name='Mat Stor' and color_name in ('Renk 1','Renk 7','Renk 15','Renk 20');`),
+        "100:Renk 1,106:Renk 7,114:Renk 15,119:Renk 20");
+    if (dialogs.length) console.log("       uyarilar: " + dialogs.join(" | ").slice(0, 300));
+    assert.deepEqual(serverErrors, []);
+}));
+
 sql(`update public.companies set read_only=false where id='${READONLY}';`);
 await browser.close();
 await server.close();

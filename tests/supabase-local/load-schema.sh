@@ -31,6 +31,13 @@ sql "select public.install_tenant_policy('products', false);"
 run supabase_restore_suppliers_rls_policies.sql
 run supabase_fix_supplier_product_prices_rls.sql
 
+echo "== Siparis tablolari (eksik sutunlar yeniden kuruldu) ve fatura modulu"
+run tests/supabase-local/base_orders.sql
+run supabase_migration_009_order_installments_schema.sql
+run supabase_migration_010_order_installments_rpc.sql
+run supabase_invoices_module.sql
+sql "grant all on public.order_payment_plans, public.order_installments, public.invoices, public.invoice_items to authenticated;"
+
 echo "== Abonelik ve yetki migration zinciri"
 run supabase_migration_024_self_service_signup_trial.sql
 run supabase_migration_025_subscription_guard_extra_tables.sql
@@ -45,6 +52,7 @@ run supabase_migration_034_solo_plans.sql
 run supabase_migration_035_billing_event_keys.sql
 run supabase_migration_038_team_members.sql
 run supabase_add_suppliers_soft_delete.sql
+run supabase_migration_037_order_installation_mode.sql
 awk 'BEGIN{p=0} /^create or replace function public.get_current_auth_context/{p=1} p{print} p && /^grant execute on function public.get_current_auth_context/{exit}' supabase_schema_repair_invites_errors.sql > /tmp/auth_ctx.sql
 run /tmp/auth_ctx.sql
 

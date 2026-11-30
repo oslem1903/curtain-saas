@@ -697,6 +697,13 @@ export default function NewOrder() {
         updateItem(key, { supplier_id: supplierId, supplier_cost: listedCost.cost });
     }
 
+    /** Onceki secimden otomatik gelen model adi yeni urunle degisir; elle yazilan / olcuden gelen ad korunur. */
+    function modelNameFor(item: OrderItemUI | undefined, next: ProductRow) {
+        const previous = products.find((p) => p.id === item?.product_id);
+        const typed = item?.model_name && item.model_name !== previous?.name;
+        return typed ? item.model_name : next.name || "";
+    }
+
     function applyProductIdToItem(key: string, productId: string) {
         if (!productId) { updateItem(key, { product_id: "", product_name: "" }); return; }
         const hit = products.find((p) => p.id === productId);
@@ -705,7 +712,7 @@ export default function NewOrder() {
         const supplierId = currentItem?.supplier_id || fabricSupplierId;
         const listedCost = supplierCostForProduct(hit, supplierId);
         const type = (normalizeCategory(hit.category) || "diger") as ProductType;
-        updateItem(key, { product_id: hit.id, product_name: hit.name || "", model_name: currentItem?.model_name || hit.name || "", product_type: type, supplier_id: currentItem?.supplier_id || listedCost.supplierId || "", unit_price: type === "jalousie" ? 0 : safeNumber(hit.unit_price), supplier_cost: listedCost.cost });
+        updateItem(key, { product_id: hit.id, product_name: hit.name || "", model_name: modelNameFor(currentItem, hit), product_type: type, supplier_id: currentItem?.supplier_id || listedCost.supplierId || "", unit_price: type === "jalousie" ? 0 : safeNumber(hit.unit_price), supplier_cost: listedCost.cost });
     }
 
     function applyProductTypeToItem(key: string, productType: ProductType) {
@@ -714,7 +721,7 @@ export default function NewOrder() {
         if (!item || !product) { updateItem(key, { product_type: productType }); return; }
         const supplierId = item.supplier_id || fabricSupplierId;
         const listedCost = supplierCostForProduct(product, supplierId);
-        updateItem(key, { product_type: productType, product_id: product.id, product_name: product.name || item.product_name, model_name: item.model_name || product.name || "", supplier_id: item.supplier_id || listedCost.supplierId || "", unit_price: productType === "jalousie" ? 0 : (item.unit_price || safeNumber(product.unit_price)), supplier_cost: listedCost.cost });
+        updateItem(key, { product_type: productType, product_id: product.id, product_name: product.name || item.product_name, model_name: modelNameFor(item, product), supplier_id: item.supplier_id || listedCost.supplierId || "", unit_price: productType === "jalousie" ? 0 : (item.unit_price || safeNumber(product.unit_price)), supplier_cost: listedCost.cost });
     }
 
     useEffect(() => {
