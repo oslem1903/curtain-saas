@@ -35,6 +35,7 @@ import SecureLink from "../components/SecureLink";
 
 
 import { assertRowsDeleted } from "../utils/strictDelete";
+import { fetchAllRows } from "../utils/fetchAllRows";
 type ProductType = "plicell" | "stor" | "zebra" | "tul" | "fon" | "jalousie" | "picasso" | "dikey_tul" | "dikey_stor" | "rustik" | "dekoratif_ray" | "kruvaze" | "katlamali_mekanizma" | "ip_perde" | "aksesuar" | "diger";
 
 type OrderRow = {
@@ -471,10 +472,12 @@ export default function OrderDetail() {
             if (supplierRowsError) throw supplierRowsError;
                 setSuppliers((supplierRows ?? []) as SupplierRow[]);
 
-                const priceRes = await scope.read(supabase
+                const priceRes = await fetchAllRows((from, to) => scope.read(supabase
                     .from("supplier_product_prices")
                     .select("*")
-                    .eq("company_id", o.company_id));
+                    .eq("company_id", o.company_id)
+                    .order("id")
+                    .range(from, to)));
                 if (priceRes.error) throw priceRes.error;
                 setSupplierPrices((priceRes.data ?? []).map((p: any) => ({
                     supplier_id: p.supplier_id,
@@ -483,11 +486,12 @@ export default function OrderDetail() {
                     unit_cost: p.unit_cost ?? p.unit_price ?? 0,
                 })));
 
-                const prodRes = await scope.read(supabase
+                const prodRes = await fetchAllRows((from, to) => scope.read(supabase
                     .from("products")
                     .select("*")
                     .eq("company_id", o.company_id)
-                    .order("name", { ascending: true }));
+                    .order("name", { ascending: true }).order("id")
+                    .range(from, to)));
                 if (prodRes.error) throw prodRes.error;
                 setProductsCatalog((prodRes.data ?? []).filter((p: any) => p.is_active !== false) as ProductCatalogRow[]);
             } else {

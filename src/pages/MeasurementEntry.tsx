@@ -10,6 +10,7 @@ import { getEffectiveTenantContext, supabase } from "../supabaseClient";
 import Quotes from "./Quotes";
 import FieldInfoSection from "../components/FieldInfoSection";
 import { extractSahaBilgileriFromNote } from "../utils/sahaJsonParser";
+import { fetchAllRows } from "../utils/fetchAllRows";
 import {
   MAX_WIDTH_SEGMENTS, coveredWidth, describeSegments, isValidCm, parseSegments,
   serializeSegments, totalWidth, validateSegments, type SegmentedWidth,
@@ -360,9 +361,9 @@ export default function MeasurementEntry() {
       try {
         const ctx = await getEffectiveTenantContext();
         // products with fallback (some DBs don't have cost_price — see Products.tsx/NewOrder.tsx)
-        let pRes: { data: unknown[] | null; error: { message?: string } | null } = await supabase.from("products").select("id,name,category,unit_price,cost_price,is_active").eq("company_id", ctx.company_id);
+        let pRes: { data: unknown[] | null; error: { message?: string } | null } = await fetchAllRows((from, to) => supabase.from("products").select("id,name,category,unit_price,cost_price,is_active").eq("company_id", ctx.company_id).order("id").range(from, to));
         if (pRes.error && /cost_price/i.test(String(pRes.error.message || ""))) {
-          pRes = await supabase.from("products").select("id,name,category,unit_price,is_active").eq("company_id", ctx.company_id);
+          pRes = await fetchAllRows((from, to) => supabase.from("products").select("id,name,category,unit_price,is_active").eq("company_id", ctx.company_id).order("id").range(from, to));
         }
         if (alive && pRes.data) setProducts(pRes.data as ProductRow[]);
 
@@ -370,14 +371,14 @@ export default function MeasurementEntry() {
         if (alive && sRes.data) setSuppliers(sRes.data as SupplierRow[]);
 
         // supplier_product_prices with fallback (some DBs have different column sets)
-        const spRes = await supabase.from("supplier_product_prices").select("supplier_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id);
+        const spRes = await fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to));
         if (!spRes.error) {
           if (alive) setSupplierPrices((spRes.data ?? []) as SupplierProductPriceRow[]);
         } else if (/(product_id|product_category)/i.test(String(spRes.error.message || ""))) {
-          const fb = await supabase.from("supplier_product_prices").select("supplier_id,product_name,unit_cost").eq("company_id", ctx.company_id);
+          const fb = await fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_name,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to));
           if (alive) setSupplierPrices((fb.data ?? []) as SupplierProductPriceRow[]);
         } else if (/(product_name|unit_cost)/i.test(String(spRes.error.message || ""))) {
-          const fb = await supabase.from("supplier_product_prices").select("supplier_id,product_type,unit_price").eq("company_id", ctx.company_id);
+          const fb = await fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_type,unit_price").eq("company_id", ctx.company_id).order("id").range(from, to));
           if (alive) setSupplierPrices((fb.data ?? []).map((p: any) => ({ ...p, product_name: p.product_type ?? null, product_category: p.product_type ?? null, unit_cost: p.unit_price ?? 0 })) as SupplierProductPriceRow[]);
         }
 

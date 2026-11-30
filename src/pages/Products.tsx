@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Package as PackageIcon } from "lucide-react";
 import { getEffectiveTenantContext, supabase } from "../supabaseClient";
 import { EmptyState } from "../components/EmptyState";
+import { fetchAllRows } from "../utils/fetchAllRows";
 
 async function getContext() {
     return getEffectiveTenantContext();
@@ -190,16 +191,16 @@ export default function Products() {
                     setSuppliers((suppliersRes.data ?? []) as SupplierRow[]);
                 }
 
-                let priceRes: any = await supabase
+                const selectPrices = (columns: string) => fetchAllRows((from, to) => supabase
                     .from("supplier_product_prices")
-                    .select("supplier_id,product_id,product_name,product_category,unit_cost")
-                    .eq("company_id", ctx.company_id);
+                    .select(columns)
+                    .eq("company_id", ctx.company_id)
+                    .order("id")
+                    .range(from, to));
+                let priceRes: any = await selectPrices("supplier_id,product_id,product_name,product_category,unit_cost");
 
                 if (priceRes.error && /product_category/i.test(String(priceRes.error.message || ""))) {
-                    priceRes = await supabase
-                        .from("supplier_product_prices")
-                        .select("supplier_id,product_id,product_name,unit_cost")
-                        .eq("company_id", ctx.company_id);
+                    priceRes = await selectPrices("supplier_id,product_id,product_name,unit_cost");
                 }
 
                 if (!priceRes.error) {
@@ -210,18 +211,17 @@ export default function Products() {
                     setSupplierPriceErr("");
                 }
 
-                let { data, error }: { data: any[] | null; error: any } = await supabase
+                const selectProducts = (columns: string) => fetchAllRows((from, to) => supabase
                     .from("products")
-                    .select(PRODUCT_SELECT)
+                    .select(columns)
                     .eq("company_id", ctx.company_id)
-                    .order("name", { ascending: true });
+                    .order("name", { ascending: true })
+                    .order("id")
+                    .range(from, to));
+                let { data, error }: { data: any[] | null; error: any } = await selectProducts(PRODUCT_SELECT);
 
                 if (error && /cost_price/i.test(String(error.message || ""))) {
-                    const fallback = await supabase
-                        .from("products")
-                        .select(PRODUCT_SELECT.replace(",\n    cost_price", ""))
-                        .eq("company_id", ctx.company_id)
-                        .order("name", { ascending: true });
+                    const fallback = await selectProducts(PRODUCT_SELECT.replace(",\n    cost_price", ""));
                     data = fallback.data;
                     error = fallback.error;
                 }

@@ -19,6 +19,7 @@
     "cap:sync-ios": "npm run build && npx cap sync ios",
     "test:calc": "tsx scripts/check-calculations.ts",
     "test:share": "tsx scripts/check-supplier-share-segments.ts",
+    "test:product-import": "tsx tests/sql/migration_041/check.ts",
     "qa:print": "node scripts/qa-print-check.mjs",
     "qa:tabstrip": "node scripts/qa-tabstrip-check.mjs",
     "qa:browser": "node scripts/qa-browser-check.mjs",

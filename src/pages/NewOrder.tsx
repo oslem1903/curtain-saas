@@ -16,6 +16,7 @@ import { buildInstallmentPlanFromDraft } from "../utils/installments";
 import type { InstallmentDraftRow } from "../utils/installments";
 import PaymentSetupSection from "../components/PaymentSetupSection";
 import { stripSegmentsMarker } from "../utils/segmentedWidth";
+import { fetchAllRows } from "../utils/fetchAllRows";
 
 function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
 async function getContext() { return getEffectiveTenantContext(); }
@@ -364,13 +365,13 @@ export default function NewOrder() {
     const [olcuDateFilter, setOlcuDateFilter] = useState("");
 
     async function loadCompanyProducts(company_id: string) {
-        let { data, error }: { data: any[] | null; error: any } = await supabase
-            .from("products").select("id,name,category,unit_price,cost_price,min_price,min_area,rounding_rule,pricing_mode,is_active")
-            .eq("company_id", company_id).eq("is_active", true);
+        const selectActive = (columns: string) => fetchAllRows((from, to) => supabase
+            .from("products").select(columns)
+            .eq("company_id", company_id).eq("is_active", true)
+            .order("id").range(from, to));
+        let { data, error }: { data: any[] | null; error: any } = await selectActive("id,name,category,unit_price,cost_price,min_price,min_area,rounding_rule,pricing_mode,is_active");
         if (error && /cost_price/i.test(String(error.message || ""))) {
-            const fallback = await supabase.from("products")
-                .select("id,name,category,unit_price,min_price,min_area,rounding_rule,pricing_mode,is_active")
-                .eq("company_id", company_id).eq("is_active", true);
+            const fallback = await selectActive("id,name,category,unit_price,min_price,min_area,rounding_rule,pricing_mode,is_active");
             data = fallback.data; error = fallback.error;
         }
         if (error) throw error;
@@ -452,7 +453,7 @@ export default function NewOrder() {
                             q2 = q2.eq("assigned_to", targetId);
                         return q2;
                     })(),
-                    supabase.from("supplier_product_prices").select("supplier_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id),
+                    fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to)),
                 ]);
                 if (!alive) return;
                 setCustomers(customersRes.error ? [] : ((customersRes.data ?? []) as Customer[]));
@@ -461,10 +462,10 @@ export default function NewOrder() {
                 if (!supplierPricesRes.error) {
                     setSupplierPrices((supplierPricesRes.data ?? []) as SupplierPriceRow[]);
                 } else if (/(product_id|product_category)/i.test(String(supplierPricesRes.error.message || ""))) {
-                    const fp = await supabase.from("supplier_product_prices").select("supplier_id,product_name,unit_cost").eq("company_id", ctx.company_id);
+                    const fp = await fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_name,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to));
                     setSupplierPrices(fp.error ? [] : ((fp.data ?? []) as SupplierPriceRow[]));
                 } else if (/(product_name|unit_cost)/i.test(String(supplierPricesRes.error.message || ""))) {
-                    const fp = await supabase.from("supplier_product_prices").select("supplier_id,product_type,unit_price").eq("company_id", ctx.company_id);
+                    const fp = await fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_type,unit_price").eq("company_id", ctx.company_id).order("id").range(from, to));
                     setSupplierPrices(fp.error ? [] : ((fp.data ?? []) as SupplierPriceRow[]).map((p) => ({ ...p, product_name: p.product_type ?? null, product_category: p.product_type ?? null, unit_cost: p.unit_price ?? 0 })));
                 } else { setSupplierPrices([]); }
                 setMeasuredAppointments(measuredRes.error ? [] : ((measuredRes.data ?? []) as MeasuredAppointment[]));

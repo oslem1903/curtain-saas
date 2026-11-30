@@ -15,6 +15,9 @@ import { PAGE_SIZE } from "../constants/pagination";
 import { Pagination } from "../components/Pagination";
 import { EmptyState } from "../components/EmptyState";
 import { todayLocalISO } from "../utils/date";
+import { fetchAllRows } from "../utils/fetchAllRows";
+import { SupplierProductImportModal } from "../components/SupplierProductImportModal";
+import { PRICING_MODES, PRODUCT_CATEGORIES } from "../constants/productOptions";
 
 import { assertRowsDeleted } from "../utils/strictDelete";
 type Supplier = {
@@ -41,6 +44,7 @@ type SupplierPrice = {
     product_id: string | null;
     product_name: string;
     product_category: string | null;
+    product_code?: string | null;
     unit_cost: number;
     note?: string | null;
     unit_price?: number;
@@ -157,6 +161,7 @@ export const Suppliers = () => {
         cost_price: "", unit_price: "", min_area: 2, is_active: true
     });
     const [productFormSaving, setProductFormSaving] = useState(false);
+    const [showImport, setShowImport] = useState(false);
 
     const [transactions, setTransactions] = useState<SupplierTransaction[]>([]);
 
@@ -205,11 +210,13 @@ export const Suppliers = () => {
                 .eq("company_id", companyId)
                 .in("supplier_id", supplierIds);
 
-            const { data: priceData } = await supabase
+            const { data: priceData } = await fetchAllRows((from, to) => supabase
                 .from("supplier_product_prices")
                 .select("supplier_id")
                 .eq("company_id", companyId)
-                .in("supplier_id", supplierIds);
+                .in("supplier_id", supplierIds)
+                .order("id")
+                .range(from, to));
 
             const txMap = new Map<string, { debt: number; paid: number; lastTx?: string }>();
             const priceCountMap = new Map<string, number>();
@@ -298,6 +305,7 @@ export const Suppliers = () => {
         setPrices([]);
         setTransactions([]);
         setShowProductForm(false);
+        setShowImport(false);
         setEditingProductId(null);
         setEditName(supplier.name);
         setEditPhone(supplier.phone || "");
@@ -313,18 +321,27 @@ export const Suppliers = () => {
             const ctx = await getContext();
             
             // Ürünler tablosundan global fiyat ve durumu da çekiyoruz
-            const { data: prodData } = await supabase
+            const { data: prods } = await fetchAllRows((from, to) => supabase
                 .from("products")
                 .select("name, unit_price, pricing_mode, is_active")
-                .eq("company_id", ctx.company_id);
-            const prods = prodData ?? [];
+                .eq("company_id", ctx.company_id)
+                .order("id")
+                .range(from, to));
 
-            let priceRes: any = await supabase
+            const selectPrices = (columns: string) => fetchAllRows((from, to) => supabase
                 .from("supplier_product_prices")
-                .select("id, product_id, product_name, product_category, unit_cost, currency, note")
+                .select(columns)
                 .eq("company_id", ctx.company_id)
                 .eq("supplier_id", supplierId)
-                .order("product_name");
+                .order("product_name")
+                .order("id")
+                .range(from, to));
+            const priceColumns = "id, product_id, product_name, product_category, unit_cost, currency, note";
+            let priceRes: any = await selectPrices(`${priceColumns}, product_code`);
+            // Migration 041 uygulanmamis veritabaninda urun kodu sutunu yoktur.
+            if (priceRes.error && /product_code/i.test(String(priceRes.error.message || ""))) {
+                priceRes = await selectPrices(priceColumns);
+            }
 
             if (priceRes.error && /(product_id|product_category|note|currency)/i.test(String(priceRes.error.message || ""))) {
                 priceRes = await supabase
@@ -352,6 +369,7 @@ export const Suppliers = () => {
                     product_id: row.product_id,
                     product_name: pName,
                     product_category: row.product_category || row.product_type,
+                    product_code: row.product_code,
                     unit_cost: Number(row.unit_cost || row.unit_price || 0),
                     note: row.note,
                     unit_price: pMatch ? Number(pMatch.unit_price || 0) : undefined,
@@ -1157,8 +1175,12 @@ const RLS_WRITE_HINT =
 
                                 {detailTab === "products" && (
                                     <div className="space-y-4">
-                                        <div className="flex items-center justify-between">
-                                            <h3 className="font-bold text-lg">Fiyat Listesi</h3>
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <h3 className="font-bold text-lg">Fiyat Listesi{prices.length > 0 ? ` (${prices.length})` : ""}</h3>
+                                            <div className="flex flex-wrap gap-2">
+                                            <button type="button" onClick={() => setShowImport(true)} className="px-3 py-1.5 border border-primary-600 text-primary-600 dark:text-primary-400 text-xs font-bold rounded-lg hover:bg-primary-50 dark:hover:bg-primary-900/30 transition">
+                                                Excel'den Yükle
+                                            </button>
                                             <button onClick={() => {
                                                 setShowProductForm(!showProductForm);
                                                 if (!showProductForm) {
@@ -1168,6 +1190,7 @@ const RLS_WRITE_HINT =
                                             }} className="px-3 py-1.5 bg-primary-600 text-white text-xs font-bold rounded-lg hover:bg-primary-700 transition">
                                                 {showProductForm ? "İptal" : "+ Ürün/Fiyat Ekle"}
                                             </button>
+                                            </div>
                                         </div>
 
                                         {showProductForm && (
@@ -1189,21 +1212,13 @@ const RLS_WRITE_HINT =
                                                     <div>
                                                         <label className="block text-xs font-semibold mb-1">Kategori</label>
                                                         <select value={productForm.category} onChange={e => setProductForm({...productForm, category: e.target.value})} className="w-full p-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900" disabled={productFormSaving}>
-                                                            <option value="stor">Stor</option>
-                                                            <option value="zebra">Zebra</option>
-                                                            <option value="tul">Tül</option>
-                                                            <option value="fon">Fon</option>
-                                                            <option value="jalousie">Jaluzi</option>
-                                                            <option value="picasso">Picasso</option>
-                                                            <option value="diger">Diğer</option>
+                                                            {PRODUCT_CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
                                                         </select>
                                                     </div>
                                                     <div>
                                                         <label className="block text-xs font-semibold mb-1">Fiyatlama Tipi</label>
                                                         <select value={productForm.pricing_mode} onChange={e => setProductForm({...productForm, pricing_mode: e.target.value})} className="w-full p-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900" disabled={productFormSaving}>
-                                                            <option value="m2">Metrekare (m²)</option>
-                                                            <option value="mtul">Metretül (mtül)</option>
-                                                            <option value="adet">Adet</option>
+                                                            {PRICING_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
                                                         </select>
                                                     </div>
                                                 </div>
@@ -1245,6 +1260,7 @@ const RLS_WRITE_HINT =
                                                                     <p className="font-bold text-slate-900 dark:text-white text-base">{price.product_name}</p>
                                                                     {price.is_active === false && <span className="px-2 py-0.5 rounded text-[10px] font-black bg-red-100 text-red-600 dark:bg-red-900/50 dark:text-red-400 uppercase tracking-wider">Pasif</span>}
                                                                 </div>
+                                                                {price.product_code && <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1">Kod: {price.product_code}</p>}
                                                                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 capitalize">{price.product_category || "-"} • {price.pricing_mode === 'mtul' ? 'Metretül' : price.pricing_mode === 'adet' ? 'Adet' : 'Metrekare'}</p>
                                                             </div>
                                                             <div className="flex items-center justify-between sm:justify-end gap-6 w-full sm:w-auto">
@@ -1418,6 +1434,17 @@ const RLS_WRITE_HINT =
                         </div>
                     </div>
                 , document.body)}
+
+                {showImport && selectedSupplier && (
+                    <SupplierProductImportModal
+                        supplier={selectedSupplier}
+                        onClose={() => setShowImport(false)}
+                        onImported={async () => {
+                            await loadSupplierPrices(selectedSupplier.id);
+                            await loadSuppliers();
+                        }}
+                    />
+                )}
 
                 {showPaymentModal && selectedSupplier && selectedBalance && (
                     <div className="fixed inset-0 bg-black/50 z-50 flex items-end sm:items-center justify-center p-4">
