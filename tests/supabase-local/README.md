@@ -1,4 +1,4 @@
-# Migration 041: izole yerel Supabase testi
+# Migration 041 / 042: izole yerel Supabase testi
 
 Canlı projeye bağlanmaz. Docker, Supabase CLI ve yerel `psql` gerekir.
 
@@ -17,8 +17,8 @@ Canlı projeye bağlanmaz. Docker, Supabase CLI ve yerel `psql` gerekir.
 ## Neyi temsil eder, neyi etmez
 
 - Yetki ve abonelik kuralları depodaki SQL dosyalarından yüklenir (024, 025, 023, 026, 027, 029a, 029c, 033, 034, 035,
-  038, 041 ve ürün / tedarikçi politikaları). Temel tablolar `tests/sql/` altındaki "canlıdan derlenmiş kopya" dosyalarıdır.
-- `base_gaps.sql`: `products` ve `supplier_transactions` tanımı depoda yoktur; kolonlar istemci kodundan çıkarılmıştır.
+  038, 041, 042 ve ürün / tedarikçi politikaları). Temel tablolar `tests/sql/` altındaki "canlıdan derlenmiş kopya" dosyalarıdır.
+- `base_gaps.sql`: `products`, `supplier_transactions` ve `employees` tanımı depoda yoktur; kolonlar istemci kodundan çıkarılmıştır.
   Üretimdeki varsayılan, CHECK ve UNIQUE kısıtları sınanmaz.
 - Storage (029b), ödeme kampanyaları (039, 040) ve ürün aktarımıyla ilgisiz tablolar yüklenmez; diğer ekranlar
   bu ortamda 400 / 404 hataları verir.

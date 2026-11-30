@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bos bir YEREL Supabase'e depodaki sema, yetki ve abonelik kurallarini yukler, sonra 041'i uygular.
+# Bos bir YEREL Supabase'e depodaki sema, yetki ve abonelik kurallarini yukler, sonra 041 ve 042'yi uygular.
 # Yalnizca 127.0.0.1'e baglanir. Kullanim (depo kokunden):
 #   bash tests/supabase-local/load-schema.sh <yerel_db_portu> [PostgreSQL bin klasoru]
 set -euo pipefail
@@ -51,5 +51,8 @@ run /tmp/auth_ctx.sql
 echo "== 041"
 run supabase_migration_041_supplier_product_import.sql
 run supabase_migration_041_supplier_product_import.sql
+echo "== 042"
+run supabase_migration_042_product_variants.sql
+run supabase_migration_042_product_variants.sql
 sql "notify pgrst, 'reload schema';"
 echo "TAMAM"

@@ -46,6 +46,10 @@ type SupplierPrice = {
     product_name: string;
     product_category: string | null;
     product_code?: string | null;
+    brand?: string | null;
+    collection_name?: string | null;
+    color_name?: string | null;
+    variant_code?: string | null;
     unit_cost: number;
     note?: string | null;
     unit_price?: number;
@@ -342,8 +346,11 @@ export const Suppliers = () => {
                 .order("id")
                 .range(from, to));
             const priceColumns = "id, product_id, product_name, product_category, unit_cost, currency, note";
-            let priceRes: any = await selectPrices(`${priceColumns}, product_code`);
-            // Migration 041 uygulanmamis veritabaninda urun kodu sutunu yoktur.
+            let priceRes: any = await selectPrices(`${priceColumns}, product_code, brand, collection_name, color_name, variant_code`);
+            // Migration 042 / 041 uygulanmamis veritabaninda varyant / urun kodu sutunlari yoktur.
+            if (priceRes.error && /(brand|collection_name|color_name|variant_code)/i.test(String(priceRes.error.message || ""))) {
+                priceRes = await selectPrices(`${priceColumns}, product_code`);
+            }
             if (priceRes.error && /product_code/i.test(String(priceRes.error.message || ""))) {
                 priceRes = await selectPrices(priceColumns);
             }
@@ -375,6 +382,10 @@ export const Suppliers = () => {
                     product_name: pName,
                     product_category: row.product_category || row.product_type,
                     product_code: row.product_code,
+                    brand: row.brand,
+                    collection_name: row.collection_name,
+                    color_name: row.color_name,
+                    variant_code: row.variant_code,
                     unit_cost: Number(row.unit_cost || row.unit_price || 0),
                     note: row.note,
                     unit_price: pMatch ? Number(pMatch.unit_price || 0) : undefined,
@@ -1267,7 +1278,13 @@ const RLS_WRITE_HINT =
                                                                     <p className="font-bold text-slate-900 dark:text-white text-base">{price.product_name}</p>
                                                                     {price.is_active === false && <span className="px-2 py-0.5 rounded text-[10px] font-black bg-red-100 text-red-600 dark:bg-red-900/50 dark:text-red-400 uppercase tracking-wider">Pasif</span>}
                                                                 </div>
-                                                                {price.product_code && <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1">Kod: {price.product_code}</p>}
+                                                                {(price.brand || price.collection_name || price.color_name || price.variant_code || price.product_code) && (
+                                                                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-1">
+                                                                        {[price.brand && `Marka: ${price.brand}`, price.collection_name && `Kartela: ${price.collection_name}`,
+                                                                            price.color_name && `Renk: ${price.color_name}`, price.variant_code && `Varyant kodu: ${price.variant_code}`,
+                                                                            price.product_code && `Kod: ${price.product_code}`].filter(Boolean).join(" · ")}
+                                                                    </p>
+                                                                )}
                                                                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 capitalize">{price.product_category || "-"} • {price.pricing_mode === 'mtul' ? 'Metretül' : price.pricing_mode === 'adet' ? 'Adet' : 'Metrekare'}</p>
                                                             </div>
                                                             <div className="flex items-center justify-between sm:justify-end gap-6 w-full sm:w-auto">

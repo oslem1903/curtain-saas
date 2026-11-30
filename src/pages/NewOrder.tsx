@@ -209,11 +209,10 @@ function supplierCostFromCatalog(product: ProductRow | null, supplierId: string,
     if (!product) return 0;
     const normalizedName = normalizeText(product.name);
     const normalizedCategory = normalizeText(product.category);
-    const hit = supplierPrices.find((price) => {
-        if (supplierId && price.supplier_id !== supplierId) return false;
-        if (product.id && price.product_id === product.id) return true;
-        return normalizeText(price.product_name) === normalizedName || normalizeText(price.product_category) === normalizedCategory;
-    });
+    const candidates = supplierPrices.filter((price) => !supplierId || price.supplier_id === supplierId);
+    // Once secilen urunun kendi fiyati; ayni kategorideki baska bir varyantin fiyati one gecmesin.
+    const hit = candidates.find((price) => (product.id && price.product_id === product.id) || normalizeText(price.product_name) === normalizedName)
+        ?? candidates.find((price) => normalizeText(price.product_category) === normalizedCategory);
     return safeNumber(hit?.unit_cost, safeNumber(product.cost_price));
 }
 
@@ -641,13 +640,13 @@ export default function NewOrder() {
         const normalizedName = normalizeText(product.name);
         const normalizedCategory = normalizeText(product.category);
         const normalizedTypeLabel = normalizeText(productLabel((normalizeCategory(product.category) || "diger") as ProductType));
-        const hit = supplierPrices.find((price) => {
-            if (supplierId && price.supplier_id !== supplierId) return false;
-            if (product.id && price.product_id === product.id) return true;
-            const pn = normalizeText(price.product_name);
-            const pc = normalizeText(price.product_category);
-            return pn === normalizedName || pn === normalizedCategory || pc === normalizedCategory || pc === normalizedTypeLabel;
-        });
+        const candidates = supplierPrices.filter((price) => !supplierId || price.supplier_id === supplierId);
+        const hit = candidates.find((price) => (product.id && price.product_id === product.id) || normalizeText(price.product_name) === normalizedName)
+            ?? candidates.find((price) => {
+                const pn = normalizeText(price.product_name);
+                const pc = normalizeText(price.product_category);
+                return pn === normalizedCategory || pc === normalizedCategory || pc === normalizedTypeLabel;
+            });
         return { supplierId: supplierId || hit?.supplier_id || "", cost: safeNumber(hit?.unit_cost, safeNumber(product.cost_price)) };
     }
 

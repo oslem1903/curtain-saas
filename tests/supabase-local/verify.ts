@@ -146,7 +146,7 @@ console.log("\n== 1.000 urun (gercek oturum, PostgREST, 8 sn istek siniri)");
 const owner = sessions.sahip;
 async function snapshot() {
     const page = (table: string, columns: string) => fetchAllRows<any>((from, to) => owner.from(table).select(columns).eq("company_id", A).order("id").range(from, to));
-    const [suppliers, products, prices] = await Promise.all([page("suppliers", "id,name"), page("products", "id,name,category,pricing_mode,unit_price"), page("supplier_product_prices", "supplier_id,product_id,product_name,product_code")]);
+    const [suppliers, products, prices] = await Promise.all([page("suppliers", "id,name"), page("products", "id,name,category,pricing_mode,unit_price"), page("supplier_product_prices", "supplier_id,product_id,product_name,product_code,brand,collection_name,base_name,color_name,variant_code")]);
     for (const r of [suppliers, products, prices]) assert.ifError(r.error);
     return { suppliers: suppliers.data, products: products.data, prices: prices.data };
 }

@@ -850,10 +850,12 @@ export default function OrderDetail() {
         const catN = norm(p.category);
         const labelN = norm(productLabel(normalizeCategory(p.category)));
         const productCost = safeNumber(p.cost_price);
-        const matches = supplierPrices.filter((price) => {
+        // Once secilen urunun adiyla birebir kayit; yoksa kategori eslesmesi.
+        const exact = supplierPrices.filter((price) => !!nameN && norm(price.product_name) === nameN);
+        const matches = exact.length > 0 ? exact : supplierPrices.filter((price) => {
             const pn = norm(price.product_name);
             const pc = norm(price.product_category);
-            return (!!nameN && pn === nameN) || pc === catN || pc === labelN || pn === catN || pn === labelN;
+            return pc === catN || pc === labelN || pn === catN || pn === labelN;
         });
         // Fiyatı dolu olan eşleşmeyi tercih et; yoksa ilk eşleşmeyi al
         const hit = matches.find((m) => safeNumber(m.unit_cost) > 0) ?? matches[0];
@@ -986,11 +988,11 @@ export default function OrderDetail() {
         const nameN = norm(pModelName);
         const labelN = norm(productLabel(pType));
         const typeN = norm(pType);
-        const hit = supplierPrices.find((p) => {
-            if (p.supplier_id !== supplierId) return false;
+        const own = supplierPrices.filter((p) => p.supplier_id === supplierId);
+        const hit = own.find((p) => !!nameN && norm(p.product_name) === nameN) ?? own.find((p) => {
             const pn = norm(p.product_name);
             const pc = norm(p.product_category);
-            return (!!nameN && pn === nameN) || pc === labelN || pc === typeN || pn === labelN || pn === typeN;
+            return pc === labelN || pc === typeN || pn === labelN || pn === typeN;
         });
         return hit ? safeNumber(hit.unit_cost) : null;
     }

@@ -6,17 +6,17 @@ import { fetchAllRows } from "../utils/fetchAllRows";
 import { withoutDeleted } from "../utils/softDelete";
 import { shareOrDownloadBinaryFile } from "../utils/nativeShare";
 import {
-    classifyImportRows, runImport,
+    classifyImportRows, groupByCollection, runImport,
     type ImportOutcome, type ImportPriceRow, type ImportProduct, type ImportSupplier, type PreviewRow,
 } from "../utils/productImport";
 import { MAX_IMPORT_FILE_BYTES, XLSX_MIME, buildImportWorkbook, readImportWorkbook } from "../utils/productImportExcel";
 
-const SERVER_NOT_READY = "Excel'den yükleme için sunucu güncellemesi (migration 041) henüz uygulanmamış. Yöneticinize bildirin.";
+const SERVER_NOT_READY = "Excel'den yükleme için sunucu güncellemesi (migration 041 ve 042) henüz uygulanmamış. Yöneticinize bildirin.";
 const MAX_LISTED = 200;
 
 function importErrorMessage(error: any): string {
     const message = String(error?.message ?? "");
-    if (error?.code === "PGRST202" || /product_code|import_supplier_products/.test(message)) return SERVER_NOT_READY;
+    if (error?.code === "PGRST202" || /product_code|collection_name|base_name|variant_code|\bbrand\b|import_supplier_products/.test(message)) return SERVER_NOT_READY;
     return message || "İşlem tamamlanamadı.";
 }
 
@@ -52,7 +52,34 @@ function RowTable({ title, rows, tone }: { title: string; rows: RowList; tone: s
 }
 
 const rowLabel = (raw: PreviewRow["raw"]) =>
-    [raw.supplier, raw.code, raw.name].filter((v) => v !== null && v !== "").join(" · ") || "-";
+    [raw.supplier, raw.brand, raw.collection, raw.code, raw.name, raw.color, raw.variantCode].filter((v) => v !== null && v !== "").join(" · ") || "-";
+
+const MAX_GROUPS = 100;
+const MAX_GROUP_PRODUCTS = 100;
+
+function CollectionGroups({ preview }: { preview: PreviewRow[] }) {
+    const groups = groupByCollection(preview);
+    return (
+        <div>
+            <h4 className="text-sm font-bold mb-2">Kartelalar ({groups.length})</h4>
+            <div className="max-h-72 overflow-auto rounded-lg border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800">
+                {groups.slice(0, MAX_GROUPS).map((group) => (
+                    <details key={group.key} className="text-xs">
+                        <summary className="cursor-pointer p-2 break-words">
+                            <b>{group.title}</b> — {group.products.length} ürün, {group.rows} varyant satırı ({group.valid} geçerli)
+                        </summary>
+                        <ul className="px-5 pb-2 space-y-0.5 text-slate-600 dark:text-slate-400">
+                            {group.products.slice(0, MAX_GROUP_PRODUCTS).map((product) => (
+                                <li key={product.name} className="break-words">{product.name}: {product.variants} varyant ({product.valid} geçerli)</li>
+                            ))}
+                            {group.products.length > MAX_GROUP_PRODUCTS && <li>İlk {MAX_GROUP_PRODUCTS} ürün gösteriliyor.</li>}
+                        </ul>
+                    </details>
+                ))}
+            </div>
+        </div>
+    );
+}
 
 function Count({ label, value, className }: { label: string; value: number; className: string }) {
     return (
@@ -121,7 +148,7 @@ export function SupplierProductImportModal({ supplier, onClose, onImported }: {
                     .select("id,name,category,pricing_mode,unit_price").eq("company_id", ctx.company_id)
                     .order("created_at").order("id").range(from, to)),
                 fetchAllRows<ImportPriceRow>((from, to) => supabase.from("supplier_product_prices")
-                    .select("supplier_id,product_id,product_name,product_code").eq("company_id", ctx.company_id)
+                    .select("supplier_id,product_id,product_name,product_code,brand,collection_name,base_name,color_name,variant_code").eq("company_id", ctx.company_id)
                     .order("id").range(from, to)),
             ]);
             if (products.error) throw products.error;
@@ -215,6 +242,7 @@ export function SupplierProductImportModal({ supplier, onClose, onImported }: {
                                 <Count label="Mükerrer" value={duplicates.length} className="bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300" />
                                 <Count label="İncelenecek" value={reviews.length} className="bg-sky-50 text-sky-700 dark:bg-sky-950/30 dark:text-sky-300" />
                             </div>
+                            <CollectionGroups preview={preview} />
                             <RowTable title="Hatalı satırlar" rows={toList(errors, (r) => r.reasons)} tone="text-red-600" />
                             <RowTable title="İncelenecek satırlar (aktarılmayacak)" rows={toList(reviews, (r) => r.reasons)} tone="text-sky-600" />
                             <RowTable title="Mükerrer satırlar (aktarılmayacak)" rows={toList(duplicates, (r) => r.reasons)} tone="text-amber-600" />

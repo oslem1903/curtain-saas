@@ -1,5 +1,5 @@
 -- YEREL TEST ICIN YENIDEN KURULAN TABLOLAR. URETIM SEMASI DEGILDIR.
--- Depoda products ve supplier_transactions icin CREATE TABLE yok; suppliers icin yalnizca uc kolonlu
+-- Depoda products, supplier_transactions ve employees icin CREATE TABLE yok; suppliers icin yalnizca uc kolonlu
 -- test kopyasi var. Kolonlar istemci kodunun okudugu / yazdigi alanlardan cikarildi.
 -- Uretimdeki varsayilanlar, CHECK ve UNIQUE kisitlari bu dosyada BILINMEZ.
 create table public.products (
@@ -28,4 +28,13 @@ create table public.supplier_transactions (
   transaction_date timestamptz default now(), created_at timestamptz not null default now()
 );
 
-grant all on public.products, public.suppliers, public.supplier_transactions to authenticated;
+-- Siparis ekrani urun listesini yuklerken personel tablosunu da okur.
+create table public.employees (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  user_id uuid, full_name text, target_role text, is_active boolean default true
+);
+alter table public.employees enable row level security;
+create policy employees_member_select on public.employees for select to authenticated using (public.is_company_member(company_id));
+
+grant all on public.employees, public.products, public.suppliers, public.supplier_transactions to authenticated;

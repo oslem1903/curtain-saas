@@ -498,12 +498,13 @@ export default function Products() {
         const productName = normalizeName(row.name);
         const categoryValue = normalizeName(row.category);
         const categoryName = normalizeName(categoryLabel(row.category));
-        return supplierPrices.find((price) => {
-            if (price.product_id === row.id) return true;
-            const priceCategory = normalizeName(price.product_category);
-            const priceName = normalizeName(price.product_name);
-            return priceCategory === categoryValue || priceCategory === categoryName || priceName === productName || priceName === categoryName;
-        }) ?? null;
+        // Once urunun kendi fiyat satiri; yoksa ad, en son kategori eslesmesi.
+        return supplierPrices.find((price) => price.product_id === row.id)
+            ?? supplierPrices.find((price) => normalizeName(price.product_name) === productName)
+            ?? supplierPrices.find((price) => {
+                const priceCategory = normalizeName(price.product_category);
+                return priceCategory === categoryValue || priceCategory === categoryName || normalizeName(price.product_name) === categoryName;
+            }) ?? null;
     }
 
     function supplierName(id: string | null | undefined) {

@@ -2,17 +2,28 @@
 // Sunucu (supabase_migration_041) ayni kurallari tekrar uygular; asil zorlayici odur.
 
 import { PRICING_MODES, PRODUCT_CATEGORIES } from "../constants/productOptions.ts";
+import { compareProductCodes, compareVariants, importKey, variantDisplayName, variantIdentity, type VariantIdentity } from "./productVariant.ts";
+
+export { importKey };
 
 export const MAX_IMPORT_ROWS = 5000;
 export const IMPORT_BATCH_SIZE = 200;
 const MAX_PRICE = 9_999_999_999.99;
 
-export type ImportField = "supplier" | "code" | "name" | "category" | "pricing" | "cost" | "sale" | "active";
+export type ImportField = "supplier" | "brand" | "collection" | "code" | "name" | "color" | "variantCode" | "category" | "pricing" | "cost" | "sale" | "active";
 
-export const IMPORT_COLUMNS: Array<{ field: ImportField; header: string; required: boolean; width: number; help: string }> = [
-    { field: "supplier", header: "Tedarikçi", required: false, width: 28, help: "Boşsa dosyayı yüklediğiniz ekrandaki tedarikçi kullanılır. Doluysa Tedarikçiler ekranındaki firma adıyla aynı olmalı (\"Tedarikçiler\" sayfasından kopyalayın)." },
-    { field: "code", header: "Ürün Kodu", required: false, width: 18, help: "Boş bırakılabilir. Sütun metin biçimindedir; baştaki sıfırlar korunur. Aynı tedarikçide bir kod bir kez kullanılır." },
-    { field: "name", header: "Ürün Adı", required: true, width: 34, help: "Aynı tedarikçide aynı ad ikinci kez eklenmez." },
+export const IMPORT_COLUMNS: Array<{
+    field: ImportField; header: string; required: boolean; width: number; help: string;
+    /** Metin bicimi (bastaki sifirlar korunur). */ text?: true;
+    /** Kabul edilen diger baslik yazimlari. */ aliases?: string[];
+}> = [
+    { field: "supplier", header: "Tedarikçi", text: true, required: false, width: 28, help: "Boşsa dosyayı yüklediğiniz ekrandaki tedarikçi kullanılır. Doluysa Tedarikçiler ekranındaki firma adıyla aynı olmalı (\"Tedarikçiler\" sayfasından kopyalayın)." },
+    { field: "brand", header: "Marka", text: true, required: false, width: 18, help: "İsteğe bağlı. Tedarikçiden ayrı saklanır." },
+    { field: "collection", header: "Kartela", text: true, required: false, width: 20, help: "İsteğe bağlı. Kartela adı ya da kodu; önizleme kartelaya göre gruplanır." },
+    { field: "code", header: "Ürün Kodu", text: true, required: false, width: 16, help: "İsteğe bağlı; baştaki sıfırlar korunur. Bir ürünün renkleri aynı ürün kodunu paylaşabilir." },
+    { field: "name", header: "Ürün Adı", text: true, required: true, width: 28, help: "Renk yazmadan ürün adı (örn. Mat Stor)." },
+    { field: "color", header: "Renk / Varyant", text: true, required: false, width: 20, aliases: ["Renk", "Varyant"], help: "Her renk ayrı satır. Her renk ayrı seçilebilir ürün olarak kaydedilir." },
+    { field: "variantCode", header: "Varyant Kodu", text: true, required: false, width: 16, help: "İsteğe bağlı; baştaki sıfırlar korunur." },
     { field: "category", header: "Kategori", required: true, width: 22, help: PRODUCT_CATEGORIES.map((c) => c.label).join(", ") },
     { field: "pricing", header: "Fiyatlama Tipi", required: true, width: 18, help: PRICING_MODES.map((m) => m.short).join(", ") },
     { field: "cost", header: "Alış Fiyatı", required: false, width: 14, help: "TL. Boşsa 0 kaydedilir; doluysa negatif olmayan sayı. Ondalık için virgül kullanılabilir (125,50)." },
@@ -24,8 +35,8 @@ export const IMPORT_COLUMNS: Array<{ field: ImportField; header: string; require
 export type RawImportRow = {
     rowNumber: number;
     values: Record<ImportField, string | number | boolean | null>;
-    /** Urun kodu sayi hucresi olarak gelmis (bastaki sifirlar Excel'de kaybolmus olabilir). */
-    codeWasNumeric?: boolean;
+    /** Sayi hucresi olarak gelen kod sutunlari (bastaki sifirlar Excel'de kaybolmus olabilir). */
+    numericCodes?: ImportField[];
 };
 
 export type ImportSupplier = { id: string; name: string | null };
@@ -41,13 +52,23 @@ export type ImportPriceRow = {
     product_id: string | null;
     product_name: string | null;
     product_code?: string | null;
+    brand?: string | null;
+    collection_name?: string | null;
+    base_name?: string | null;
+    color_name?: string | null;
+    variant_code?: string | null;
 };
 
 export type ImportPayloadRow = {
     row: number;
     supplier_id: string;
+    brand: string | null;
+    collection: string | null;
     code: string | null;
+    /** Varyantsiz urun adi; gorunen ad sunucuda uretilir. */
     name: string;
+    color: string | null;
+    variant_code: string | null;
     category: string;
     pricing_mode: string;
     cost_price: number;
@@ -68,11 +89,6 @@ export type PreviewRow = {
     notes: string[];
     payload?: ImportPayloadRow;
 };
-
-/** Ad / kod karsilastirma anahtari. SQL tarafindaki perdepro_import_key ile ayni olmali. */
-export function importKey(value: unknown): string {
-    return String(value ?? "").normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("tr-TR");
-}
 
 function text(value: unknown): string {
     return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -151,8 +167,8 @@ export function classifyImportRows(
     // Adi tekil ise indirilen sorunlu satir dosyasina yazilir (baska ekrandan yuklense de karismaz).
     const defaultName = defaultSupplier && suppliersByName.get(importKey(defaultSupplier.name))?.length === 1 ? defaultSupplier.name : null;
 
-    const productNames = new Map<string, string>(); // urun id -> ad anahtari
-    /** Ad anahtari -> o adi kullanan tedarikciler (urun karti varsa kume bos olabilir). */
+    const productNames = new Map<string, string>(); // urun id -> kart adi anahtari
+    /** Gorunen ad -> o adi kullanan tedarikciler (urun karti varsa kume bos olabilir). */
     const knownNames = new Map<string, Set<string>>();
     const holders = (key: string) => {
         let set = knownNames.get(key);
@@ -166,23 +182,32 @@ export function classifyImportRows(
         holders(key);
     }
 
-    const existingNames = new Set<string>();
-    const existingCodes = new Set<string>();
+    type Entry = { id: VariantIdentity; row?: number };
+    const supplierNames = new Set<string>(); // tedarikci | gorunen ad
+    const byBase = new Map<string, Entry[]>(); // tedarikci | urun adi
+    const byCode = new Map<string, Entry[]>(); // tedarikci | urun kodu
+    const push = (map: Map<string, Entry[]>, key: string, entry: Entry) => {
+        const list = map.get(key);
+        if (list) list.push(entry);
+        else map.set(key, [entry]);
+    };
+
     for (const price of existing.prices) {
-        const key = importKey(price.product_name);
-        existingNames.add(`${price.supplier_id}|${key}`);
-        holders(key).add(price.supplier_id);
+        const id = variantIdentity({
+            brand: price.brand, collection: price.collection_name, name: price.base_name || price.product_name || "",
+            color: price.color_name, variantCode: price.variant_code,
+        });
         const cardKey = price.product_id ? productNames.get(price.product_id) : undefined;
-        if (cardKey) {
-            existingNames.add(`${price.supplier_id}|${cardKey}`);
-            holders(cardKey).add(price.supplier_id);
+        for (const key of [importKey(price.product_name), cardKey]) {
+            if (!key) continue;
+            supplierNames.add(`${price.supplier_id}|${key}`);
+            holders(key).add(price.supplier_id);
         }
-        if (importKey(price.product_code)) existingCodes.add(`${price.supplier_id}|${importKey(price.product_code)}`);
+        push(byBase, `${price.supplier_id}|${id.base}`, { id });
+        if (importKey(price.product_code)) push(byCode, `${price.supplier_id}|${importKey(price.product_code)}`, { id });
     }
 
-    const fileNames = new Map<string, number>();
-    const fileCodes = new Map<string, number>();
-    const fileFirstByName = new Map<string, number>();
+    const fileDisplay = new Map<string, number>();
 
     return rows.map((row): PreviewRow => {
         const supplierName = text(row.values.supplier);
@@ -206,9 +231,18 @@ export function classifyImportRows(
         if (!name) reasons.push("Ürün Adı boş.");
         else if (name.length > 200) reasons.push("Ürün Adı 200 karakteri aşıyor.");
 
+        const brand = text(v.brand);
+        const collection = text(v.collection);
         const code = text(v.code);
-        if (code.length > 100) reasons.push("Ürün Kodu 100 karakteri aşıyor.");
-        if (code && row.codeWasNumeric) notes.push(`Ürün kodu Excel'de sayı olarak girilmiş (${code}); baştaki sıfır olması gerekiyorsa hücreyi metin yapıp yeniden yazın.`);
+        const color = text(v.color);
+        const variantCode = text(v.variantCode);
+        for (const [label, value] of [["Marka", brand], ["Kartela", collection], ["Ürün Kodu", code], ["Renk / Varyant", color], ["Varyant Kodu", variantCode]]) {
+            if (value.length > 100) reasons.push(`${label} 100 karakteri aşıyor.`);
+        }
+        for (const field of row.numericCodes ?? []) {
+            const label = field === "code" ? "Ürün kodu" : "Varyant kodu";
+            notes.push(`${label} Excel'de sayı olarak girilmiş (${text(v[field])}); baştaki sıfır olması gerekiyorsa hücreyi metin yapıp yeniden yazın.`);
+        }
 
         const category = CATEGORY_LOOKUP.get(importKey(v.category));
         if (!category) reasons.push(text(v.category) ? `Kategori tanınmıyor: "${text(v.category)}".` : "Kategori boş.");
@@ -228,30 +262,50 @@ export function classifyImportRows(
             return { ...base, status: "error", reasons };
         }
 
-        const key = importKey(name);
-        const nameKey = `${supplier.id}|${key}`;
+        const parts = { brand, collection, name, color, variantCode };
+        const id = variantIdentity(parts);
+        const display = variantDisplayName(parts);
+        const displayKey = importKey(display);
+        const baseKey = `${supplier.id}|${id.base}`;
         const codeKey = code ? `${supplier.id}|${importKey(code)}` : "";
+        const where = (entry: Entry) => (entry.row ? `${entry.row}. satırdaki ürünle` : "kayıtlı bir ürünle");
 
-        if (existingNames.has(nameKey)) reasons.push("Bu ürün bu tedarikçide zaten kayıtlı.");
-        if (codeKey && existingCodes.has(codeKey)) reasons.push(`"${code}" ürün kodu bu tedarikçide zaten kayıtlı.`);
-        if (reasons.length === 0 && fileNames.has(nameKey)) reasons.push(`Dosyada tekrar: aynı ürün adı ${fileNames.get(nameKey)}. satırda var.`);
-        if (reasons.length === 0 && codeKey && fileCodes.has(codeKey)) reasons.push(`Dosyada tekrar: aynı ürün kodu ${fileCodes.get(codeKey)}. satırda var.`);
+        // 1) Kesin mukerrer
+        const sameName = (byBase.get(baseKey) ?? []).map((entry) => ({ entry, relation: compareVariants(entry.id, id) }));
+        const sameCode = (codeKey ? byCode.get(codeKey) ?? [] : []).map((entry) => ({ entry, relation: compareProductCodes(entry.id, id) }));
+        const identical = sameName.find((m) => m.relation === "same");
+        if (identical?.entry.row) reasons.push(`Dosyada tekrar: aynı ürün / varyant ${identical.entry.row}. satırda var.`);
+        else if (identical || supplierNames.has(`${supplier.id}|${displayKey}`)) reasons.push("Bu ürün / varyant bu tedarikçide zaten kayıtlı.");
+        const codeTwin = sameCode.find((m) => m.relation === "same");
+        if (!identical && codeTwin) {
+            reasons.push(codeTwin.entry.row
+                ? `Dosyada tekrar: aynı ürün kodu ${codeTwin.entry.row}. satırda var.`
+                : `"${code}" ürün kodu bu tedarikçide zaten kayıtlı.`);
+        }
         if (reasons.length > 0) return { ...base, status: "duplicate", reasons };
 
-        // Yalnizca ad benzerligi guvenilir eslesme degildir: baglama, incelemeye ayir.
-        const known = knownNames.get(key);
-        if (known) {
-            const names = [...known].map((id) => suppliersById.get(id)?.name || "pasif tedarikçi");
-            const where = names.length > 0 ? `tedarikçi: ${names.join(", ")}` : "tedarikçi bağlantısı olmayan ürün kartı";
-            reasons.push(`Aynı adlı ürün zaten kayıtlı (${where}). Yalnızca ada bakılarak bağlanmadı. Farklı ürünse adını ayırt edici yapın; aynı ürünse elle kontrol edin.`);
-        } else if (fileFirstByName.has(key)) {
-            reasons.push(`Aynı ad ${fileFirstByName.get(key)}. satırda başka bir tedarikçi için var. Yalnızca ada bakılarak bağlanmadı; farklı ürünse adını ayırt edici yapın.`);
+        // 2) Belirsiz eslesme: baglama, incelemeye ayir
+        const unclear = sameName.find((m) => m.relation === "ambiguous");
+        if (unclear) {
+            reasons.push(`Aynı adlı ${where(unclear.entry)} aynı mı farklı mı anlaşılamıyor (marka, kartela, renk veya varyant kodu eksik ya da çelişiyor). Bu alanları ayırt edici biçimde doldurun.`);
+        }
+        const unclearCode = sameCode.find((m) => m.relation === "ambiguous");
+        if (unclearCode) reasons.push(`"${code}" ürün kodu ${where(unclearCode.entry)} paylaşılıyor ama ürün adı ya da varyant bilgisi uyuşmuyor.`);
+        const known = knownNames.get(displayKey);
+        if (reasons.length === 0 && known) {
+            const names = [...known].map((sid) => suppliersById.get(sid)?.name || "pasif tedarikçi");
+            const holder = names.length > 0 ? `tedarikçi: ${names.join(", ")}` : "tedarikçi bağlantısı olmayan ürün kartı";
+            reasons.push(`Aynı adlı ürün zaten kayıtlı (${holder}). Yalnızca ada bakılarak bağlanmadı. Farklı ürünse marka, kartela veya renk bilgisiyle ayırın; aynı ürünse elle kontrol edin.`);
+        }
+        if (reasons.length === 0 && fileDisplay.has(displayKey)) {
+            reasons.push(`Aynı ad ${fileDisplay.get(displayKey)}. satırda başka bir tedarikçi için var. Yalnızca ada bakılarak bağlanmadı; marka veya kartela bilgisiyle ayırın.`);
         }
         if (reasons.length > 0) return { ...base, status: "review", reasons };
 
-        fileNames.set(nameKey, row.rowNumber);
-        fileFirstByName.set(key, row.rowNumber);
-        if (codeKey) fileCodes.set(codeKey, row.rowNumber);
+        supplierNames.add(`${supplier.id}|${displayKey}`);
+        fileDisplay.set(displayKey, row.rowNumber);
+        push(byBase, baseKey, { id, row: row.rowNumber });
+        if (codeKey) push(byCode, codeKey, { id, row: row.rowNumber });
 
         const emptyPrices = [cost.empty && "alış", sale.empty && "satış"].filter(Boolean);
         if (emptyPrices.length > 0) notes.push(`Boş ${emptyPrices.join(" ve ")} fiyatı 0 olarak kaydedilecek.`);
@@ -263,8 +317,12 @@ export function classifyImportRows(
             payload: {
                 row: row.rowNumber,
                 supplier_id: supplier.id,
+                brand: brand || null,
+                collection: collection || null,
                 code: code || null,
                 name,
+                color: color || null,
+                variant_code: variantCode || null,
                 category,
                 pricing_mode: pricing,
                 cost_price: cost.value,
@@ -273,6 +331,38 @@ export function classifyImportRows(
             },
         };
     });
+}
+
+/** Onizleme gruplari: kartela (ve marka) basina urunler ve varyant sayilari. */
+export type CollectionGroup = {
+    key: string;
+    title: string;
+    rows: number;
+    valid: number;
+    products: Array<{ name: string; variants: number; valid: number }>;
+};
+
+export function groupByCollection(preview: PreviewRow[]): CollectionGroup[] {
+    const groups = new Map<string, CollectionGroup & { byName: Map<string, { name: string; variants: number; valid: number }> }>();
+    for (const row of preview) {
+        const v = row.raw;
+        const supplier = text(v.supplier), brand = text(v.brand), collection = text(v.collection), name = text(v.name) || "(adsız)";
+        const key = [supplier, brand, collection].map(importKey).join("|");
+        let group = groups.get(key);
+        if (!group) {
+            const title = [collection ? `Kartela: ${collection}` : "Kartelasız", brand && `Marka: ${brand}`, supplier].filter(Boolean).join(" · ");
+            groups.set(key, (group = { key, title, rows: 0, valid: 0, products: [], byName: new Map() }));
+        }
+        let product = group.byName.get(importKey(name));
+        if (!product) {
+            group.byName.set(importKey(name), (product = { name, variants: 0, valid: 0 }));
+            group.products.push(product);
+        }
+        const valid = row.status === "valid" ? 1 : 0;
+        group.rows++; group.valid += valid;
+        product.variants++; product.valid += valid;
+    }
+    return [...groups.values()].map(({ key, title, rows, valid, products }) => ({ key, title, rows, valid, products }));
 }
 
 export type ImportRowResult = { row: number; status: "inserted" | "duplicate" | "review" | "error"; reason?: string | null };

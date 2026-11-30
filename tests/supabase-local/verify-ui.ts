@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type Page } from "@playwright/test";
+import { chromium, type Locator, type Page } from "@playwright/test";
+import ExcelJS from "exceljs";
 import { createServer } from "vite";
 import { buildImportWorkbook } from "../../src/utils/productImportExcel.ts";
 
@@ -16,7 +17,7 @@ const LOCAL = /^(http|ws):\/\/(127\.0\.0\.1|localhost)(:\d+)?\//;
 if (!LOCAL.test(URL_ + "/")) throw new Error("Bu betik yalnizca yerel Supabase'de calisir.");
 const PASSWORD = "Yerel-Test-041!"; // verify.ts ile ayni, yalnizca yerel hesaplar
 const company = (n: number) => `04100000-0000-0000-0000-${String(n).padStart(12, "0")}`;
-const A = company(1), EXPIRED = company(2), READONLY = company(3), LAPSED = company(4);
+const A = company(1), EXPIRED = company(2), READONLY = company(3), LAPSED = company(4), UI = company(5);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qa041-ui-"));
 const psqlBin = path.join(process.env.PG_BIN || "C:/Program Files/PostgreSQL/17/bin", process.platform === "win32" ? "psql.exe" : "psql");
@@ -67,6 +68,8 @@ async function session(email: string, run: (page: Page) => Promise<void>) {
         blocked.push(new URL(url).host);
         return route.abort();
     });
+    // Hesap basina sabit cihaz kimligi: tekrar calistirmalar firmanin cihaz sinirini tuketmesin.
+    await context.addInitScript((id) => localStorage.setItem("curtain_saas_device_id", id), `qa041-ui-${email.split("@")[0]}`);
     const page = await context.newPage();
     try {
         await page.goto(APP + "#/login");
@@ -128,6 +131,68 @@ for (const [label, email] of [["suresi dolmus deneme", "dolmus@qa041.test"], ["l
         assert.equal(await excelButton(page).count(), 0);
     }));
 }
+
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const upload = async (dialog: Locator, data: ArrayBuffer) => {
+    // Aktarimdan sonra liste yenilenirken dosya secimi kapalidir; acilmasi beklenir.
+    await dialog.locator('input[type="file"]:enabled').waitFor({ timeout: 60000 });
+    await dialog.locator('input[type="file"]').setInputFiles({ name: "ui.xlsx", mimeType: XLSX, buffer: Buffer.from(data) });
+};
+const uiCounts = () => sql(`select (select count(*) from public.products where company_id='${UI}') || '/' || (select count(*) from public.supplier_product_prices where company_id='${UI}');`);
+
+await t("Solo sahibi: tek tedarikci, 10 kartela, 1.000 varyant; gruplama, aktarim, ayni dosya 0, eski sablon, sipariste 20 renk", () => session("arayuz@qa041.test", async (page) => {
+    assert.equal(sql(`select package_code || '/' || (created_at >= (select enforce_from from public.module_enforcement where id=1)) from public.companies where id='${UI}';`), "solo/true");
+    assert.equal(uiCounts(), "0/0", "arayuz firmasi bos olmali (ortami sifirlayin)");
+    const products = ["Mat Stor", "Screen Stor", "Blackout Stor", "Zebra Soft", "Tul Keten"];
+    const data = await buildImportWorkbook([], Array.from({ length: 10 }, (_, k) => products.flatMap((name, p) => Array.from({ length: 20 }, (_, c) => ({ raw: {
+        supplier: null, brand: "", collection: `Kartela ${String(k + 1).padStart(2, "0")}`, code: `0${k}${p}`, name, color: `Renk ${c + 1}`,
+        variantCode: String(c + 1).padStart(3, "0"), category: "Stor", pricing: "m²", cost: 100 + c, sale: 200 + c, active: "" } })))).flat());
+    await page.goto(APP + "#/suppliers");
+    await page.getByRole("button", { name: "Ürünler", exact: true }).first().click({ timeout: 30000 });
+    await excelButton(page).click();
+    const dialog = page.getByRole("dialog", { name: "Excel'den Ürün Yükle" });
+    await upload(dialog, data);
+    await dialog.getByRole("heading", { name: "Kartelalar (10)" }).waitFor({ timeout: 60000 });
+    assert.equal(await dialog.getByText("5 ürün, 100 varyant satırı (100 geçerli)").count(), 10);
+    await dialog.locator("summary").first().click();
+    await dialog.getByText("Mat Stor: 20 varyant (20 geçerli)").first().waitFor();
+    const started = Date.now();
+    await dialog.getByRole("button", { name: "Geçerli Ürünleri Aktar (1000)" }).click();
+    await dialog.getByText("Eklenen ürün").waitFor({ timeout: 60000 });
+    console.log(`       1.000 varyant arayuzden: ${Date.now() - started} ms`);
+    assert.equal(uiCounts(), "1000/1000");
+    assert.equal(sql(`select count(*) || '/' || count(distinct product_id) || '/' || count(distinct product_name) || '/' || min(variant_code) || '/' || max(variant_code)
+        from public.supplier_product_prices where company_id='${UI}' and collection_name='Kartela 01' and base_name='Mat Stor';`), "20/20/20/001/020");
+    await page.getByText("Kartela: Kartela 01 · Renk: Renk 1 · Varyant kodu: 001 · Kod: 000", { exact: true }).waitFor();
+
+    await upload(dialog, data);
+    const none = dialog.getByRole("button", { name: "Geçerli Ürünleri Aktar (0)" });
+    await none.waitFor({ timeout: 60000 });
+    assert.equal(await none.isDisabled(), true);
+    assert.equal(uiCounts(), "1000/1000");
+
+    const old = new ExcelJS.Workbook();
+    const ws = old.addWorksheet("Ürünler");
+    ws.addRow(["Tedarikçi", "Ürün Kodu", "Ürün Adı *", "Kategori *", "Fiyatlama Tipi *", "Alış Fiyatı", "Satış Fiyatı", "Aktif"]);
+    ws.addRow(["", "00099", "Eski Sablon Urunu", "Stor", "m²", "10", "20", "Evet"]);
+    await upload(dialog, (await old.xlsx.writeBuffer()) as ArrayBuffer);
+    await dialog.getByRole("button", { name: "Geçerli Ürünleri Aktar (1)" }).click({ timeout: 30000 });
+    await dialog.getByText("Eklenen ürün").waitFor({ timeout: 30000 });
+    assert.equal(uiCounts(), "1001/1001");
+
+    // Siparis ekraninda renkler ayirt edilir ve secilen rengin alis fiyati gelir.
+    await page.goto(APP + "#/orders/new");
+    const select = page.locator("select").filter({ has: page.locator("option", { hasText: "Mat Stor · Renk 1 · Kod 001 · Kartela: Kartela 01" }) }).first();
+    await select.waitFor({ timeout: 60000 });
+    const options = await select.locator("option").evaluateAll((list) => list.map((o) => ({ value: (o as HTMLOptionElement).value, label: o.textContent ?? "" })));
+    const matStor = options.filter((o) => o.label.startsWith("Mat Stor · ") && o.label.includes("Kartela: Kartela 01"));
+    assert.equal(matStor.length, 20);
+    assert.equal(new Set(matStor.map((o) => o.label)).size, 20);
+    const chosen = matStor.find((o) => o.label.startsWith("Mat Stor · Renk 15 · Kod 015"))!;
+    await select.selectOption(chosen.value);
+    await page.waitForFunction(() => (document.querySelector('input[placeholder="Alış maliyeti"]') as HTMLInputElement | null)?.value === "114", undefined, { timeout: 15000 });
+    console.log("       siparis ekrani: 20 Mat Stor rengi; Renk 15 secilince alis maliyeti 114");
+}));
 
 sql(`update public.companies set read_only=false where id='${READONLY}';`);
 await browser.close();

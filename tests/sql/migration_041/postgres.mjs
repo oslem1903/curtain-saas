@@ -10,7 +10,7 @@ import path from "node:path";
 
 const bin = process.argv[2] || process.env.PG_BIN || "C:/Program Files/PostgreSQL/17/bin";
 const tool = (name) => path.join(bin, process.platform === "win32" ? `${name}.exe` : name);
-const port = String(55000 + Math.floor(Math.random() * 900));
+const port = String(Number(process.env.PG_TEST_PORT) || 57000 + Math.floor(Math.random() * 900)); // Windows bazi araliklari ayirir
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "perdepro-pg041-"));
 const data = path.join(root, "data");
 const env = { ...process.env, PGCLIENTENCODING: "UTF8" };
@@ -56,6 +56,9 @@ try {
     psql(read("supabase_migration_041_supplier_product_import.sql"));
     psql(read("supabase_migration_041_supplier_product_import.sql"));
     ok("041 temiz kurulur ve ikinci kez calistirilabilir");
+    psql(read("supabase_migration_042_product_variants.sql"));
+    psql(read("supabase_migration_042_product_variants.sql"));
+    ok("042 temiz kurulur ve ikinci kez calistirilabilir");
 
     psql(`insert into companies values ('${COMPANY}','A',true);
         insert into company_members(company_id,user_id,role) values ('${COMPANY}','${ADMIN}','admin');
@@ -88,14 +91,31 @@ try {
     ok("ayni dosya yeniden: 0 kayit");
 
     // 4) Bos sirkette 1.000 yeni satirin suresi; var olan kayitlar 5.000 iken.
-    for (const group of batches(rows(10000, 3800))) psql(session + call(group));
+    let slowestFill = 0;
+    for (const group of batches(rows(10000, 3800))) {
+        const t2 = Date.now();
+        psql(session + call(group));
+        slowestFill = Math.max(slowestFill, Date.now() - t2);
+    }
+    console.log(`      5.000 kayda kadar doldurma: en yavas istek ${slowestFill} ms`);
     const t1 = Date.now();
     assert.deepEqual(tally(statuses(psql(session + batches(rows(20000, 1000)).map(call).join("\n")))), { inserted: 1000 });
     ok(`5.000 kayit varken 1.000 yeni satir: ${Date.now() - t1} ms`);
 
+    // En kotu durum: tek urun adinda 1.000 varyant (karsilastirma sayisi en yuksek).
+    const sameName = Array.from({ length: 1000 }, (_, i) => ({ row: i + 2, supplier_id: id(1000), name: "Mat Stor", collection: "K1", color: `Renk ${i}`, variant_code: String(i).padStart(4, "0"), code: "0001", category: "stor", pricing_mode: "m2", cost_price: 1, unit_price: 2 }));
+    let slowest = 0;
+    for (const group of batches(sameName)) {
+        const t2 = Date.now();
+        assert.deepEqual(tally(statuses(psql(session + call(group)))), { inserted: 200 });
+        slowest = Math.max(slowest, Date.now() - t2);
+    }
+    ok(`tek urun adinda 1.000 varyant: en yavas istek ${slowest} ms`);
+
+    psql(read("supabase_migration_042_rollback.sql"));
     psql(read("supabase_migration_041_rollback.sql"));
     assert.equal(psql("select coalesce(to_regprocedure('public.import_supplier_products(uuid,jsonb)')::text, 'yok');"), "yok");
-    assert.equal(counts(), "6000/6000/6000");
+    assert.equal(counts(), "7000/7000/7000");
     ok("geri alma: fonksiyon kalkar, veri kalir");
     console.log(`\n${checks} kontrol gecti.`);
 } finally {

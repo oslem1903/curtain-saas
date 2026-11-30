@@ -1,9 +1,9 @@
-// Excel toplu urun aktarimi: gercek .xlsx -> onizleme -> migration 041 RPC (PGlite, RLS acik).
+// Excel toplu urun aktarimi: gercek .xlsx -> onizleme -> migration 041 + 042 RPC (PGlite, RLS acik).
 // Calistirma: npm run test:product-import (farkli bir PGlite kurulumu icin PGLITE_MODULE)
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import ExcelJS from "exceljs";
-import { IMPORT_COLUMNS, classifyImportRows, importKey, parsePrice, runImport, type ImportPayloadRow, type RawImportRow } from "../../../src/utils/productImport.ts";
+import { IMPORT_COLUMNS, classifyImportRows, groupByCollection, importKey, parsePrice, runImport, type ImportPayloadRow, type RawImportRow } from "../../../src/utils/productImport.ts";
 import { buildImportWorkbook, readImportWorkbook } from "../../../src/utils/productImportExcel.ts";
 
 let checks = 0;
@@ -31,6 +31,9 @@ await db.exec("drop trigger trg_company_members_tenant_write on public.company_m
 const migration = fs.readFileSync("supabase_migration_041_supplier_product_import.sql", "utf8");
 await db.exec(migration);
 await db.exec(migration); // tekrar calistirilabilir
+const migration042 = fs.readFileSync("supabase_migration_042_product_variants.sql", "utf8");
+await db.exec(migration042);
+await db.exec(migration042);
 
 const supplierNames = ["Marka 01", "Marka 02", "Marka 03", "Marka 04", "Marka 05", "Marka 06", "Marka 07", "Marka 08", "Marka 09", "IŞIK İplik"];
 await db.query("insert into companies values ($1,'A',true),($2,'B',true),($3,'Kapali',false)", [COMPANY, OTHER, CLOSED]);
@@ -59,7 +62,7 @@ async function existing() {
     return {
         suppliers: (await db.query<any>("select id,name from suppliers where company_id=$1 and deleted_at is null", [COMPANY])).rows,
         products: (await db.query<any>("select id,name,category,pricing_mode,unit_price::float8 unit_price from products where company_id=$1 order by created_at,id", [COMPANY])).rows,
-        prices: (await db.query<any>("select supplier_id,product_id,product_name,product_code from supplier_product_prices where company_id=$1", [COMPANY])).rows,
+        prices: (await db.query<any>("select supplier_id,product_id,product_name,product_code,brand,collection_name,base_name,color_name,variant_code from supplier_product_prices where company_id=$1", [COMPANY])).rows,
     };
 }
 const count = async (table: string) => (await db.query<{ n: number }>(`select count(*)::int n from ${table} where company_id=$1`, [COMPANY])).rows[0].n;
@@ -69,12 +72,15 @@ const SCREEN = id(1000);
 const classify = (r: RawImportRow[], e: Awaited<ReturnType<typeof existing>>, supplier = SCREEN) => classifyImportRows(r, e, supplier);
 const readRows = async (data: ArrayBuffer) => (await readImportWorkbook(data)).rows;
 
+const col = (field: string) => IMPORT_COLUMNS.findIndex((c) => c.field === field) + 1;
+const LEGACY_ORDER = ["supplier", "code", "name", "category", "pricing", "cost", "sale", "active"];
+
 /** Sablonu indirip kullanicinin doldurdugu gibi satir yazar. */
 async function excel(rows: unknown[][]) {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(await buildImportWorkbook(supplierNames));
     const ws = wb.getWorksheet("Ürünler")!;
-    rows.forEach((row, r) => row.forEach((value, c) => { ws.getCell(r + 2, c + 1).value = value as ExcelJS.CellValue; }));
+    rows.forEach((row, r) => row.forEach((value, c) => { ws.getCell(r + 2, col(LEGACY_ORDER[c])).value = value as ExcelJS.CellValue; }));
     return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }
 // [tedarikci, kod, ad, kategori, birim, alis, satis, aktif]
@@ -94,7 +100,7 @@ const bad: Array<[unknown[], RegExp, "error" | "duplicate" | "review"]> = [
     [["Yabancı Firma", "H8", "Yabancı", "Stor", "Adet", 10, 20], /bulunamadı/, "error"],
     [["Marka 01", "H9", "Kategorisiz", "Halı", "Adet", 10, 20], /Kategori tanınmıyor/, "error"],
     [["Marka 01", "H10", "", "Stor", "Adet", 10, 20], /Ürün Adı boş/, "error"],
-    [["marka 01", "BASKA", "  ürün   0-1 ", "Tül", "Metretül", 1, 2], /aynı ürün adı 2\. satırda/, "duplicate"],
+    [["marka 01", "BASKA", "  ürün   0-1 ", "Tül", "Metretül", 1, 2], /aynı ürün \/ varyant 2\. satırda/, "duplicate"],
     [["Marka 01", "000001", "Kodu tekrar", "Tül", "Metretül", 1, 2], /aynı ürün kodu 2\. satırda/, "duplicate"],
     [["Marka 02", "R1", "Ürün 0-1", "Tül", "Metretül", 1, 2], /2\. satırda başka bir tedarikçi/, "review"],
 ];
@@ -120,7 +126,7 @@ await t("1.013 satırlık tek dosya okunur, baştaki sıfırlar korunur", async 
     rows = (await readImportWorkbook(file)).rows;
     assert.equal(rows.length, 1013);
     assert.equal(rows[0].values.code, "000001");
-    assert.equal(rows[0].codeWasNumeric, false);
+    assert.deepEqual(rows[0].numericCodes, []);
 });
 
 await identity(ADMIN);
@@ -187,10 +193,10 @@ await t("tedarikçi sütunu boşsa ekrandaki tedarikçi kullanılır; sorunlu sa
 await t("boş fiyatlar tekli formdaki gibi 0 kaydedilir; yalnız Tedarikçi + zorunlu sütunlar yeter", async () => {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet("Liste");
-    ws.addRow(["Ürün Adı", "Kategori", "Fiyatlama Tipi", "Marka"]);
+    ws.addRow(["Ürün Adı", "Kategori", "Fiyatlama Tipi", "Üretici"]);
     ws.addRow(["Fiyatsız ürün", "Fon", "Adet", "Bir Marka"]);
     const read = await readImportWorkbook((await wb.xlsx.writeBuffer()) as ArrayBuffer);
-    assert.deepEqual(read.ignoredColumns, ["Marka"]);
+    assert.deepEqual(read.ignoredColumns, ["Üretici"]);
     const p = classify(read.rows, await existing());
     assert.equal(p[0].status, "valid");
     assert.match(p[0].notes.join(" "), /alış ve satış fiyatı 0/);
@@ -298,7 +304,7 @@ await t("sorunlu satır dosyası düzeltilip yeniden yüklenebilir", async () =>
     await wb.xlsx.load(await buildImportWorkbook(supplierNames, broken.map((r) => ({ raw: r.raw, reason: r.reasons.join(" ") }))));
     const ws = wb.getWorksheet("Ürünler")!;
     assert.match(String(ws.getCell(2, IMPORT_COLUMNS.length + 1).value), /Fiyatlama Tipi/);
-    ws.getCell(2, 5).value = "Adet";
+    ws.getCell(2, col("pricing")).value = "Adet";
     const fixed = classify(await readRows((await wb.xlsx.writeBuffer()) as ArrayBuffer), await existing());
     assert.equal((await runImport(fixed, send)).inserted, 1);
     assert.equal((await db.query<any>("select product_code from supplier_product_prices where product_name='Düzeltilecek'")).rows[0].product_code, "000777");
@@ -313,11 +319,11 @@ await t("dosya hataları ve sayı biçimli kod", async () => {
     const wb2 = new ExcelJS.Workbook();
     await wb2.xlsx.load(await excel([["Marka 01", 42, "Biçimli", "Stor", "Adet", 1, 2], ["Marka 01", 43, "Biçimsiz", "Stor", "Adet", { formula: "1+1", result: 2 }, 3]]));
     const ws = wb2.getWorksheet("Ürünler")!;
-    ws.getCell("B2").style = { numFmt: "00000" };
-    ws.getCell("B3").style = {};
+    ws.getCell(2, col("code")).style = { numFmt: "00000" };
+    ws.getCell(3, col("code")).style = {};
     const read = await readRows((await wb2.xlsx.writeBuffer()) as ArrayBuffer);
-    assert.deepEqual([read[0].values.code, read[0].codeWasNumeric], ["00042", false]);
-    assert.deepEqual([read[1].values.code, read[1].codeWasNumeric, read[1].values.cost], ["43", true, 2]);
+    assert.deepEqual([read[0].values.code, read[0].numericCodes], ["00042", []]);
+    assert.deepEqual([read[1].values.code, read[1].numericCodes, read[1].values.cost], ["43", ["code"], 2]);
 });
 
 await t("şablon: kod sütunu metin biçiminde, başlık stili veri hücrelerine taşmaz", async () => {
@@ -326,15 +332,140 @@ await t("şablon: kod sütunu metin biçiminde, başlık stili veri hücrelerine
     const ws = wb.getWorksheet("Ürünler")!;
     assert.deepEqual(wb.worksheets.map((s) => s.name), ["Ürünler", "Açıklama", "Tedarikçiler"]);
     assert.deepEqual((ws.getRow(1).values as string[]).slice(1), IMPORT_COLUMNS.map((c) => c.header + (c.required ? " *" : "")));
-    for (const address of ["B2", "B500", "B2001"]) assert.equal(ws.getCell(address).numFmt, "@", address);
-    assert.ok(!ws.getCell("B2").font?.bold);
-    assert.equal((ws.getCell("B2").fill as { pattern?: string } | undefined)?.pattern === "solid", false);
-    assert.equal(ws.getCell("D2").dataValidation?.type, "list");
+    for (const field of ["supplier", "brand", "collection", "code", "name", "color", "variantCode"]) {
+        for (const r of [2, 500, 2001]) assert.equal(ws.getCell(r, col(field)).numFmt, "@", `${field} ${r}`);
+    }
+    const cell = ws.getCell(2, col("code"));
+    assert.ok(!cell.font?.bold);
+    assert.equal((cell.fill as { pattern?: string } | undefined)?.pattern === "solid", false);
+    assert.equal(ws.getCell(2, col("category")).dataValidation?.type, "list");
+});
+
+// ---------- Marka / kartela / varyant (042) ----------
+const VARIANT_SUPPLIER = id(1007); // "Marka 08": bu testler icin temiz tedarikci
+await db.exec("reset role");
+await db.exec(`delete from supplier_product_prices where supplier_id='${VARIANT_SUPPLIER}';
+    delete from products where company_id='${COMPANY}' and name like 'Ürün 7-%'`);
+await identity(ADMIN);
+
+/** Yeni sablonun basliklariyla satir yazar. */
+async function variantExcel(list: Array<Record<string, unknown>>) {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await buildImportWorkbook(supplierNames));
+    const ws = wb.getWorksheet("Ürünler")!;
+    list.forEach((row, r) => Object.entries({ category: "Stor", pricing: "m²", cost: 100, sale: 150, ...row })
+        .forEach(([field, value]) => { ws.getCell(r + 2, col(field)).value = value as ExcelJS.CellValue; }));
+    return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+}
+const KARTELA = (k: number) => `Kartela ${String(k).padStart(2, "0")}`;
+const PRODUCTS = ["Mat Stor", "Screen Stor", "Blackout Stor", "Zebra Soft", "Tül Keten"];
+const variants = Array.from({ length: 10 }, (_, k) => PRODUCTS.flatMap((name, p) => Array.from({ length: 20 }, (_, c) => ({
+    collection: KARTELA(k + 1), code: `0${k}${p}`, name, color: `Renk ${c + 1}`, variantCode: String(c + 1).padStart(3, "0"), cost: 100 + c,
+})))).flat();
+const variantRows = await readRows(await variantExcel(variants));
+let variantPreview: ReturnType<typeof classify> = [];
+
+await t("tek tedarikçi, 10 kartela, 1.000 varyant: tümü geçerli; kartelaya göre gruplanır", async () => {
+    variantPreview = classify(variantRows, await existing(), VARIANT_SUPPLIER);
+    assert.equal(variantPreview.filter((r) => r.status === "valid").length, 1000, variantPreview.find((r) => r.status !== "valid")?.reasons.join(" "));
+    const groups = groupByCollection(variantPreview);
+    assert.equal(groups.length, 10);
+    for (const g of groups) {
+        assert.deepEqual([g.rows, g.valid, g.products.length], [100, 100, 5]);
+        assert.ok(g.products.every((p) => p.variants === 20));
+    }
+    const started = Date.now();
+    assert.equal((await runImport(variantPreview, send)).inserted, 1000);
+    console.log(`      (1.000 varyant: ${Date.now() - started} ms)`);
+});
+
+await t("Mat Stor'un 20 rengi ayrı ürün ve ayrı seçilebilir adla kaydedilir; kodlardaki sıfırlar korunur", async () => {
+    const r = (await db.query<any>(`select p.id, p.name, x.color_name, x.variant_code, x.product_code, x.base_name, x.collection_name, x.unit_cost::int cost
+        from supplier_product_prices x join products p on p.id=x.product_id
+        where x.supplier_id=$1 and x.collection_name='Kartela 01' and x.base_name='Mat Stor' order by x.variant_code`, [VARIANT_SUPPLIER])).rows;
+    assert.equal(r.length, 20);
+    assert.equal(new Set(r.map((x) => x.id)).size, 20);
+    assert.equal(new Set(r.map((x) => x.name)).size, 20);
+    assert.equal(r[0].name, "Mat Stor · Renk 1 · Kod 001 · Kartela: Kartela 01");
+    assert.deepEqual([r[0].variant_code, r[0].product_code, r[19].variant_code, r[0].cost, r[19].cost], ["001", "000", "020", 100, 119]);
+    const all = (await db.query<any>("select count(*)::int n, count(distinct product_name)::int d, count(distinct product_id)::int p from supplier_product_prices where supplier_id=$1", [VARIANT_SUPPLIER])).rows[0];
+    assert.deepEqual(all, { n: 1000, d: 1000, p: 1000 });
+});
+
+await t("aynı varyant dosyası yeniden: 1.000 mükerrer; sunucuya zorla gönderilse de 0 yeni kayıt", async () => {
+    const again = classify(variantRows, await existing(), VARIANT_SUPPLIER);
+    assert.equal(again.filter((r) => r.status === "duplicate").length, 1000);
+    const before = [await count("products"), await count("supplier_product_prices")];
+    assert.equal((await runImport(variantPreview, send)).inserted, 0);
+    assert.deepEqual([await count("products"), await count("supplier_product_prices")], before);
+});
+
+await t("belirsiz eşleşmeler satır numarasıyla incelemeye ayrılır; marka farkı ayrı ürün sayılır", async () => {
+    const before = await count("supplier_product_prices");
+    const p = classify(await readRows(await variantExcel([
+        { collection: KARTELA(1), name: "Mat Stor" },                                              // 2: renk/kod yok
+        { collection: KARTELA(1), name: "Mat Stor", color: "Başka", variantCode: "001" },           // 3: ayni kod, farkli renk
+        { collection: KARTELA(1), name: "Mat Stor", color: "Renk 1" },                              // 4: ayni renk, kodsuz
+        { name: "Mat Stor", color: "Renk 1", variantCode: "001" },                                  // 5: kartelasiz
+        { collection: KARTELA(1), name: "Yeni Ürün", color: "Renk 1", code: "000" },                // 6: urun kodu baska urunde
+        { collection: KARTELA(1), name: "Mat Stor", color: "Renk 21", variantCode: "021", code: "000" }, // 7: yeni kardes varyant
+        { brand: "Alfa", name: "Marka Ürünü" },                                                    // 8
+        { brand: "Beta", name: "Marka Ürünü" },                                                    // 9: ayri marka
+        { name: "Marka Ürünü" },                                                                   // 10: markasi belirsiz
+        { brand: "ALFA", name: "marka ürünü" },                                                    // 11: dosyada tekrar
+        { collection: "Kartela 11", name: "Mat Stor", color: "Renk 1", variantCode: "001" },        // 12: ayri kartela
+    ])), await existing(), VARIANT_SUPPLIER);
+    assert.deepEqual(p.map((r) => r.status), ["review", "review", "review", "review", "review", "valid", "valid", "valid", "review", "duplicate", "valid"],
+        p.map((r) => `${r.rowNumber} ${r.status} ${r.reasons.join(" ")}`).join("\n"));
+    assert.match(p[8].reasons.join(" "), /8\. satırdaki ürünle/);
+    assert.match(p[9].reasons.join(" "), /8\. satırda var/);
+    assert.equal((await runImport(p, send)).inserted, 4);
+    assert.equal(await count("supplier_product_prices"), before + 4);
+});
+
+await t("eski şablon (marka / kartela / renk sütunları yok) aynen çalışır", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Ürünler");
+    ws.addRow(["Tedarikçi", "Ürün Kodu", "Ürün Adı *", "Kategori *", "Fiyatlama Tipi *", "Alış Fiyatı", "Satış Fiyatı", "Aktif"]);
+    ws.addRow(["", "00099", "Eski Şablon Ürünü", "Stor", "m²", "10", "20", "Evet"]);
+    const data = (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+    const read = await readImportWorkbook(data);
+    assert.deepEqual(read.ignoredColumns, []);
+    const p = classify(read.rows, await existing(), VARIANT_SUPPLIER);
+    assert.equal((await runImport(p, send)).inserted, 1);
+    const r = (await db.query<any>("select product_name, base_name, product_code, brand, collection_name, color_name, variant_code from supplier_product_prices where product_code='00099'")).rows[0];
+    assert.deepEqual(r, { product_name: "Eski Şablon Ürünü", base_name: "Eski Şablon Ürünü", product_code: "00099", brand: null, collection_name: null, color_name: null, variant_code: null });
+    assert.equal(classify(read.rows, await existing(), VARIANT_SUPPLIER)[0].status, "duplicate");
+});
+
+await t("istemci ve sunucu aynı sınıflandırmayı yapar (600 karışık satır)", async () => {
+    let seed = 41;
+    const pick = <T,>(list: T[]) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+    const totals: Record<string, number> = {};
+    for (let round = 0; round < 4; round++) {
+        const raw: RawImportRow[] = Array.from({ length: 150 }, (_, i) => ({ rowNumber: i + 2, values: {
+            supplier: pick(["Marka 08", "Marka 09"]), brand: pick(["", "", "A", "B"]), collection: pick(["", "K1", "K2"]),
+            code: pick(["", "", "c1", `c${round}`]), name: pick([`Fuzz ${round}`, `fuzz ${round} b`, `Fuzz ${round} c`]),
+            color: pick(["", "Gri", "GRİ", "Bej"]), variantCode: pick(["", "01", "02", `${round}`]),
+            category: "Stor", pricing: "Adet", cost: 1, sale: 2, active: "" } }));
+        const client = classify(raw, await existing());
+        const server = await rpc(raw.map((r) => ({ row: r.rowNumber, supplier_id: r.values.supplier === "Marka 08" ? id(1007) : id(1008),
+            brand: r.values.brand, collection: r.values.collection, code: r.values.code, name: r.values.name, color: r.values.color,
+            variant_code: r.values.variantCode, category: "stor", pricing_mode: "adet", cost_price: 1, unit_price: 2 })));
+        client.forEach((c, i) => {
+            const expected = c.status === "valid" ? "inserted" : c.status;
+            assert.equal(server[i].status, expected, `tur ${round} satır ${c.rowNumber}: ${JSON.stringify(raw[i].values)} istemci=${c.status} ${c.reasons.join(" ")}`);
+            totals[expected] = (totals[expected] ?? 0) + 1;
+        });
+    }
+    console.log("      dağılım:", JSON.stringify(totals));
+    assert.ok(totals.inserted > 20 && totals.duplicate > 5 && totals.review > 20);
 });
 
 await t("geri alma betiği fonksiyonu kaldırır, veriyi korur", async () => {
     await db.exec("reset role");
     const before = await count("supplier_product_prices");
+    await db.exec(fs.readFileSync("supabase_migration_042_rollback.sql", "utf8"));
     await db.exec(fs.readFileSync("supabase_migration_041_rollback.sql", "utf8"));
     assert.equal((await db.query<any>("select to_regprocedure('public.import_supplier_products(uuid,jsonb)') f")).rows[0].f, null);
     assert.equal(await count("supplier_product_prices"), before);

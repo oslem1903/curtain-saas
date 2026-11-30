@@ -32,7 +32,7 @@ export async function buildImportWorkbook(
         const col = ws.getColumn(i + 1);
         col.width = column.width;
         // Kod ve ad metin kalsin: bastaki sifirlar silinmesin.
-        if (column.field === "code" || column.field === "name" || column.field === "supplier") col.numFmt = "@";
+        if (column.text) col.numFmt = "@";
         const cell = ws.getCell(1, i + 1);
         cell.value = headerText(column);
         cell.font = { bold: true };
@@ -54,7 +54,7 @@ export async function buildImportWorkbook(
     for (let r = 2; r <= last; r++) {
         IMPORT_COLUMNS.forEach((column, i) => {
             const cell = ws.getCell(r, i + 1);
-            if (column.field === "code" || column.field === "name" || column.field === "supplier") cell.numFmt = "@";
+            if (column.text) cell.numFmt = "@";
             const list = lists[column.field];
             if (list) cell.dataValidation = { type: "list", allowBlank: true, formulae: [`"${list.join(",")}"`] };
         });
@@ -63,7 +63,7 @@ export async function buildImportWorkbook(
     rows.forEach((row, index) => {
         IMPORT_COLUMNS.forEach((column, i) => {
             const value = row.raw[column.field];
-            if (value === null || value === "") return;
+            if (value === null || value === undefined || value === "") return;
             const keepNumber = (column.field === "cost" || column.field === "sale") && typeof value === "number";
             ws.getCell(index + 2, i + 1).value = keepNumber ? value : String(value);
         });
@@ -120,7 +120,7 @@ export async function readImportWorkbook(data: ArrayBuffer): Promise<{ rows: Raw
     ws.getRow(1).eachCell((cell, index) => {
         const key = headerKey(cell.value);
         if (!key || key === headerKey(REASON_HEADER)) return;
-        const column = IMPORT_COLUMNS.find((c) => headerKey(c.header) === key);
+        const column = IMPORT_COLUMNS.find((c) => [c.header, ...(c.aliases ?? [])].some((h) => headerKey(h) === key));
         if (column && !positions.has(column.field)) positions.set(column.field, index);
         else ignoredColumns.push(String(plainValue(cell.value)));
     });
@@ -133,7 +133,7 @@ export async function readImportWorkbook(data: ArrayBuffer): Promise<{ rows: Raw
     ws.eachRow((sheetRow, rowNumber) => {
         if (rowNumber === 1) return;
         const values = {} as Record<ImportField, CellValue>;
-        let codeWasNumeric = false;
+        const numericCodes: ImportField[] = [];
         let hasContent = false;
         for (const column of IMPORT_COLUMNS) {
             const index = positions.get(column.field);
@@ -141,17 +141,17 @@ export async function readImportWorkbook(data: ArrayBuffer): Promise<{ rows: Raw
             if (index) {
                 const cell = sheetRow.getCell(index);
                 value = plainValue(cell.value);
-                if (column.field === "code" && typeof value === "number") {
+                if ((column.field === "code" || column.field === "variantCode") && typeof value === "number") {
                     // "00000" gibi ozel bicimde sifirlar gorunur ama degerde yoktur; bicimden geri kur.
                     const zeros = /^0+$/.exec(cell.numFmt ?? "")?.[0];
                     if (zeros && Number.isInteger(value) && value >= 0) value = String(value).padStart(zeros.length, "0");
-                    else { value = String(value); codeWasNumeric = true; }
+                    else { value = String(value); numericCodes.push(column.field); }
                 }
             }
             values[column.field] = value;
             if (value !== null && String(value).trim() !== "") hasContent = true;
         }
-        if (hasContent) rows.push({ rowNumber, values, codeWasNumeric });
+        if (hasContent) rows.push({ rowNumber, values, numericCodes });
     });
 
     if (rows.length === 0) throw new ImportFileError(`Dosyada ürün satırı yok ("${ws.name}" sayfası).`);
