@@ -10,7 +10,9 @@ Canlı projeye bağlanmaz. Docker, Supabase CLI ve yerel `psql` gerekir.
 4. `npx supabase status --workdir <klasör> -o env` çıktısındaki adres ve yerel anahtarlarla:
    `LOCAL_SUPABASE_URL`, `LOCAL_ANON_KEY`, `LOCAL_SERVICE_KEY`, `LOCAL_DB_PORT` tanımlayıp
    `npx tsx tests/supabase-local/verify.ts` (boş ortam ister; tekrar için ortamı sıfırlayın).
-5. `npx supabase stop --no-backup --workdir <klasör>`
+5. İsteğe bağlı arayüz kontrolü (buton görünürlüğü, `verify.ts` sonrasında):
+   `npx tsx tests/supabase-local/verify-ui.ts`. Playwright tarayıcısı farklı sürümdeyse `CHROMIUM_PATH` verin.
+6. `npx supabase stop --no-backup --workdir <klasör>`
 
 ## Neyi temsil eder, neyi etmez
 

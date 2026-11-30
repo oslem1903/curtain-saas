@@ -5,7 +5,8 @@ import {
     Plus, Truck, Mail, MapPin, Wallet, DollarSign,
     TrendingUp, X, Edit3, AlertCircle, Search, Package
 } from "lucide-react";
-import { getEffectiveTenantContext, supabase } from "../supabaseClient";
+import { getEffectiveTenantContext, isAppReadOnly, supabase } from "../supabaseClient";
+import { useAuth } from "../context/AuthContext";
 import { PAYMENT_METHOD_OPTIONS, paymentLabel, paymentDescription } from "../utils/paymentLabels";
 import { logAction } from "../utils/audit";
 import { withoutDeleted } from "../utils/softDelete";
@@ -123,6 +124,10 @@ function StatCard({ label, value, icon, color, onClick }: StatCardProps) {
 
 export const Suppliers = () => {
     const nav = useNavigate();
+    // Urun ekleme yetkisi, sunucu kuraliyla ayni: yonetici / sahip ve yazma hakki acik firma.
+    // Muhasebe tedarikci ve urunleri gorur ama sunucu yazmasini reddeder.
+    const { memberRole, readOnly } = useAuth();
+    const canImportProducts = (memberRole === "admin" || memberRole === "super_admin") && !readOnly && !isAppReadOnly();
     const [suppliers, setSuppliers] = useState<Supplier[]>([]);
     const [balances, setBalances] = useState<SupplierBalance[]>([]);
     const [loading, setLoading] = useState(true);
@@ -1178,9 +1183,11 @@ const RLS_WRITE_HINT =
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                             <h3 className="font-bold text-lg">Fiyat Listesi{prices.length > 0 ? ` (${prices.length})` : ""}</h3>
                                             <div className="flex flex-wrap gap-2">
+                                            {canImportProducts && (
                                             <button type="button" onClick={() => setShowImport(true)} className="px-3 py-1.5 border border-primary-600 text-primary-600 dark:text-primary-400 text-xs font-bold rounded-lg hover:bg-primary-50 dark:hover:bg-primary-900/30 transition">
                                                 Excel'den Yükle
                                             </button>
+                                            )}
                                             <button onClick={() => {
                                                 setShowProductForm(!showProductForm);
                                                 if (!showProductForm) {
@@ -1435,7 +1442,7 @@ const RLS_WRITE_HINT =
                     </div>
                 , document.body)}
 
-                {showImport && selectedSupplier && (
+                {showImport && canImportProducts && selectedSupplier && (
                     <SupplierProductImportModal
                         supplier={selectedSupplier}
                         onClose={() => setShowImport(false)}
