@@ -1,7 +1,10 @@
 name: PerdePRO 1.0.26 packages
 
 on:
-  # Yalnizca elle: push ile kendiliginden paket uretilmez.
+  # Elle calistirilabilir; ayrica yalnizca bu paketleme dalina push edilince derler.
+  # Hicbir yayin / yukleme adimi yok (--publish never, contents: read).
+  push:
+    branches: [release/perdepro-1.0.26-build]
   workflow_dispatch:
 
 permissions:
