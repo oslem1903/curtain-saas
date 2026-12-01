@@ -1,7 +1,7 @@
 {
   "name": "perdepro",
   "private": true,
-  "version": "1.0.24",
+  "version": "1.0.26",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -20,6 +20,7 @@
     "test:calc": "tsx scripts/check-calculations.ts",
     "test:share": "tsx scripts/check-supplier-share-segments.ts",
     "test:product-import": "tsx tests/sql/migration_041/check.ts",
+    "test:variant": "tsx scripts/check-variant-selection.ts",
     "qa:print": "node scripts/qa-print-check.mjs",
     "qa:tabstrip": "node scripts/qa-tabstrip-check.mjs",
     "qa:browser": "node scripts/qa-browser-check.mjs",

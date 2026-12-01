@@ -36,6 +36,8 @@ import SecureLink from "../components/SecureLink";
 
 import { assertRowsDeleted } from "../utils/strictDelete";
 import { fetchAllRows } from "../utils/fetchAllRows";
+import { VariantConflictNotice } from "../components/VariantConflictNotice";
+import { conflictKey, findVariant, nextColorValue, variantColorValue, variantConflicts } from "../utils/variantSelection";
 type ProductType = "plicell" | "stor" | "zebra" | "tul" | "fon" | "jalousie" | "picasso" | "dikey_tul" | "dikey_stor" | "rustik" | "dekoratif_ray" | "kruvaze" | "katlamali_mekanizma" | "ip_perde" | "aksesuar" | "diger";
 
 type OrderRow = {
@@ -391,7 +393,9 @@ export default function OrderDetail() {
     const [costSaveMsg, setCostSaveMsg] = useState("");
 
     const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
-    const [supplierPrices, setSupplierPrices] = useState<Array<{ supplier_id: string; product_name: string | null; product_category: string | null; unit_cost: number | null }>>([]);
+    const [supplierPrices, setSupplierPrices] = useState<Array<{ supplier_id: string; product_name: string | null; product_category: string | null; unit_cost: number | null; product_id?: string | null; color_name?: string | null; variant_code?: string | null; product_code?: string | null }>>([]);
+    /** Kullanicinin onayladigi renk / varyant celiskisi. */
+    const [pVariantConfirm, setPVariantConfirm] = useState("");
     const [itemFormError, setItemFormError] = useState("");
     const [editingItemId, setEditingItemId] = useState<string | null>(null);
 
@@ -485,6 +489,10 @@ export default function OrderDetail() {
                     product_name: p.product_name ?? p.product_type ?? null,
                     product_category: p.product_category ?? p.product_type ?? null,
                     unit_cost: p.unit_cost ?? p.unit_price ?? 0,
+                    product_id: p.product_id ?? null,
+                    color_name: p.color_name ?? null,
+                    variant_code: p.variant_code ?? null,
+                    product_code: p.product_code ?? null,
                 })));
 
                 const prodRes = await fetchAllRows((from, to) => scope.read(supabase
@@ -712,6 +720,7 @@ export default function OrderDetail() {
         setPSupplierNote("");
         setPModelName("");
         setPColorName("");
+        setPVariantConfirm("");
         setPProductId("");
         setPMinArea(0);
         setPRounding(0);
@@ -726,6 +735,7 @@ export default function OrderDetail() {
 
     function startEditItem(item: OrderItemRow) {
         setEditingItemId(item.id);
+        setPVariantConfirm("");
         setPType((item.product_type || "stor") as ProductType);
         setPWidth(String(item.width_cm ?? ""));
         setPHeight(String(item.height_cm ?? ""));
@@ -873,7 +883,37 @@ export default function OrderDetail() {
      * ürün türü, varsayılan tedarikçi, alış fiyatı, hesap kuralları (min alan/yuvarlama/fire)
      * ve önerilen satış fiyatı. Kullanıcı sonra tedarikçi/fiyatı değiştirebilir.
      */
+    /** Formdaki kalemin bagli oldugu urun: bu islemde secilen, yoksa kayitli olan. */
+    function formProductId(next = pProductId): string {
+        const saved = (items.find((x) => x.id === editingItemId)?.product_options as Record<string, any> | null)?.product_id;
+        return next || (typeof saved === "string" ? saved : "");
+    }
+
+    function variantCheck() {
+        const productId = formProductId();
+        const variant = findVariant(supplierPrices, productId);
+        const productName = productsCatalog.find((x) => x.id === productId)?.name || "";
+        const options = (items.find((x) => x.id === editingItemId)?.product_options ?? {}) as Record<string, any>;
+        const conflicts = variantConflicts({ variant, productName, color: pColorName, model: pModelName, fieldInfo: options.field_info });
+        const key = conflictKey(productId, conflicts);
+        return { productId, variant, productName, conflicts, key, options, confirmed: pVariantConfirm === key };
+    }
+
+    function applyVariantValues() {
+        const { productId, variant, productName, options } = variantCheck();
+        if (!variant) return;
+        const color = variantColorValue(variant);
+        setPColorName(color);
+        setPModelName(productName);
+        // Geriye yalniz olcu kaydindaki eski bilgi kalir; kullanici varyanti sectigi icin onaylanmis sayilir.
+        setPVariantConfirm(conflictKey(productId, variantConflicts({ variant, productName, color, model: productName, fieldInfo: options.field_info })));
+        setItemFormError("");
+    }
+
     function applyCatalogProduct(productId: string) {
+        const previousVariant = findVariant(supplierPrices, formProductId());
+        const nextVariant = findVariant(supplierPrices, formProductId(productId));
+        if (productId) setPColorName((current) => nextColorValue(current, previousVariant, nextVariant));
         setPProductId(productId);
         if (!productId) return;
         const p = productsCatalog.find((x) => x.id === productId);
@@ -1016,6 +1056,12 @@ export default function OrderDetail() {
         if (w <= 0 || (pType !== "dekoratif_ray" && h <= 0)) throw new Error(pType === "dekoratif_ray" ? "En 0'dan büyük olmalı." : "En ve boy 0'dan büyük olmalı.");
         if (u <= 0) throw new Error("Birim fiyat 0'dan büyük olmalı.");
 
+        const check = variantCheck();
+        if (check.conflicts.length > 0 && !check.confirmed) {
+            throw new Error("Seçilen varyantla uyuşmayan renk / kod bilgisi var. Kaydetmeden önce doğrulayın.");
+        }
+        const colorName = pColorName.trim() || (check.variant ? variantColorValue(check.variant) : "");
+
         // Düzenlemede kalemin mevcut product_options'ı (field_info, parçalı en vb.) korunur;
         // en değiştiyse artık geçerli olmayan parçalı en bilgisi düşer.
         const existingOptions: Record<string, any> = { ...((items.find(x => x.id === editingItemId)?.product_options as Record<string, any> | null) ?? {}) };
@@ -1025,8 +1071,12 @@ export default function OrderDetail() {
         // Elle yazilmis notlara dokunulmaz.
         const autoNote = (...parts: unknown[]) => parts.filter(Boolean).join(" / ");
         const typedNote = pNote.trim();
-        const wasAuto = !!typedNote && typedNote === autoNote(existingOptions.product_name, existingOptions.model_name, existingOptions.color_name);
-        const cleanNote = wasAuto ? autoNote(pModelName.trim(), pModelName.trim(), pColorName.trim()) : typedNote;
+        // Otomatik not: ilk parcasi bir urun adi, her parcasi urun adi ya da renk olan metin.
+        const knownNames = new Set([existingOptions.product_name, existingOptions.model_name, ...productsCatalog.map((p) => p.name)].filter(Boolean));
+        const knownColors = new Set([existingOptions.color_name, ...supplierPrices.map((p) => p.color_name)].filter(Boolean));
+        const noteParts = typedNote.split(" / ");
+        const wasAuto = noteParts.length > 1 && knownNames.has(noteParts[0]) && noteParts.every((part) => knownNames.has(part) || knownColors.has(part));
+        const cleanNote = wasAuto ? autoNote(pModelName.trim(), pModelName.trim(), colorName) : typedNote;
         const finalNote = [cleanNote, photoUrl].filter(Boolean).join("\n");
 
         return {
@@ -1050,7 +1100,11 @@ export default function OrderDetail() {
                 ...(pType === "dekoratif_ray" ? { rounded_width_cm: decorativeRail(w).roundedWidth, rounded_height_cm: 0 } : {}),
                 product_name: pModelName.trim() || "",
                 model_name: pModelName.trim() || "",
-                color_name: pColorName.trim() || "",
+                color_name: colorName,
+                // Secilen varyantin kodu; varyantsiz urune gecilirse eski kod kalmaz.
+                ...(check.variant
+                    ? { variant: check.variant, product_code: check.variant.code }
+                    : existingOptions.variant ? { variant: null, product_code: "" } : {}),
                 supplier_note: pSupplierNote.trim() || "",
                 pile: pPile,
                 mechanism: pMechanism,
@@ -2275,6 +2329,13 @@ export default function OrderDetail() {
                                 <input placeholder="Ürün notu (iç not)" value={pNote} onChange={e => setPNote(e.target.value)} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border-none text-sm font-bold" />
                                 <input placeholder="Tedarikçi notu (mesaja girer)" value={pSupplierNote} onChange={e => setPSupplierNote(e.target.value)} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border-none text-sm font-bold" />
                             </div>
+                            {(() => {
+                                const check = variantCheck();
+                                return check.variant ? (
+                                    <VariantConflictNotice variant={check.variant} productName={check.productName} conflicts={check.conflicts} confirmed={check.confirmed}
+                                        onUseVariant={applyVariantValues} onKeep={() => { setPVariantConfirm(check.key); setItemFormError(""); }} />
+                                ) : null;
+                            })()}
                             {(pType === "tul" || pType === "fon" || pType === "kruvaze") && (
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
                                     <label className="flex flex-col gap-1">
@@ -2402,7 +2463,8 @@ export default function OrderDetail() {
                                             ...(it.product_type !== "dekoratif_ray" && roundedWidth != null && roundedHeight != null ? [["Yuvarlanmış Üretim Ölçüsü", `${roundedWidth}×${roundedHeight} cm`] as [string, string]] : []),
                                             ...(widthSegs ? [["Toplam En / Parçalar", `${totalWidth(widthSegs.map(g => ({ cm: Number(g.cm) })))} cm — ${widthSegs.map((g, gi) => `${(g.name || "").trim() || `Parça ${gi + 1}`} ${g.cm} cm`).join(" + ")}`] as [string, string]] : []),
                                             ["Adet", String(it.qty ?? 1)],
-                                            ...(fieldInfo.color_name ? [["Renk / Kartela Kodu", fieldInfo.color_name] as [string, string]] : []),
+                                            ...((it.product_options as any)?.variant ? [["Renk / Kod", [(it.product_options as any).color_name, (it.product_options as any).product_code].filter(Boolean).join(" / ")] as [string, string]] : []),
+                                            ...(fieldInfo.color_name ? [[(it.product_options as any)?.variant ? "Ölçüde yazılan renk" : "Renk / Kartela Kodu", fieldInfo.color_name] as [string, string]] : []),
                                             ...(fieldInfo.model_name ? [["Model", fieldInfo.model_name] as [string, string]] : []),
                                             ...(fieldInfo.kumas_grubu ? [["Kumaş Grubu", fieldInfo.kumas_grubu] as [string, string]] : []),
                                             ...(fieldInfo.mekanizma ? [["Mekanizma", fieldInfo.mekanizma] as [string, string]] : []),

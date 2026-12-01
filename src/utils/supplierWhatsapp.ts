@@ -75,11 +75,12 @@ export function buildSupplierMessage(input: SupplierMessageInput): string {
   lines.push("");
   input.items.forEach((it, i) => {
     const po = (it.product_options ?? {}) as Record<string, any>;
-    const fi = (po.field_info ?? {}) as Record<string, any>;
+    // Listeden renk / varyant secilmis kalemde olcudeki eski bilgiye geri dusulmez.
+    const fi = (po.variant ? {} : po.field_info ?? {}) as Record<string, any>;
     const model = clean(po.model_name) || clean(fi.model_name);
     const color = clean(po.color_name) || clean(fi.color_name);
     const code = clean(po.product_code) || clean(fi.product_code) || clean(fi.swatch_code);
-    const supplierNote = clean(po.supplier_note) || clean(fi.supplier_note);
+    const supplierNote = clean(po.supplier_note) || clean((po.field_info as Record<string, any> | undefined)?.supplier_note);
     const name = [it.productLabel, model].filter(Boolean).join(" - ");
     const isRail = it.product_type === "dekoratif_ray";
     const size = isRail

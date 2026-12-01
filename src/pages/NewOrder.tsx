@@ -20,6 +20,8 @@ import type { InstallmentDraftRow } from "../utils/installments";
 import PaymentSetupSection from "../components/PaymentSetupSection";
 import { stripSegmentsMarker } from "../utils/segmentedWidth";
 import { fetchAllRows } from "../utils/fetchAllRows";
+import { VariantConflictNotice } from "../components/VariantConflictNotice";
+import { conflictKey, findVariant, nextColorValue, variantColorValue, variantConflicts } from "../utils/variantSelection";
 
 function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }
 async function getContext() { return getEffectiveTenantContext(); }
@@ -43,6 +45,7 @@ type ProductRow = {
 type SupplierPriceRow = {
     supplier_id: string; product_id: string | null; product_name: string | null;
     product_category?: string | null; product_type?: string | null; unit_cost: number | null; unit_price?: number | null;
+    color_name?: string | null; variant_code?: string | null; product_code?: string | null;
 };
 type Status = "new_order" | "draft" | "measured" | "quoted" | "approved" | "production" | "installation_ready" | "installation_waiting" | "installation_planned" | "installing" | "installation_completed" | "delivered_closed" | "completed" | "open" | "paid" | "partial";
 type ProductType = "plicell" | "stor" | "zebra" | "tul" | "fon" | "jalousie" | "picasso" | "dikey_tul" | "dikey_stor" | "dekoratif_ray" | "diger";
@@ -51,6 +54,8 @@ type OrderItemUI = {
     supplier_id: string; supplier_cost: number; product_type: ProductType; room: string;
     width_cm: number; height_cm: number; qty: number; unit_price: number;
     pile: "2" | "3" | "S"; mechanism: "reducer" | "standard"; control_type: "corded" | "tape";
+    /** Kullanicinin onayladigi renk / varyant celiskisi. */
+    variant_confirmed?: string;
 };
 type StaffOption = { id: string; userId: string | null; employeeId: string | null; full_name: string; role: string; };
 
@@ -457,7 +462,11 @@ export default function NewOrder() {
                             q2 = q2.eq("assigned_to", targetId);
                         return q2;
                     })(),
-                    fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to)),
+                    fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_id,product_name,product_category,unit_cost,color_name,variant_code,product_code").eq("company_id", ctx.company_id).order("id").range(from, to))
+                        // Migration 041 / 042 uygulanmamis veritabaninda varyant sutunlari yoktur.
+                        .then((res) => res.error && /(color_name|variant_code|product_code)/i.test(String(res.error.message || ""))
+                            ? fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to))
+                            : res),
                 ]);
                 if (!alive) return;
                 setCustomers(customersRes.error ? [] : ((customersRes.data ?? []) as Customer[]));
@@ -704,6 +713,19 @@ export default function NewOrder() {
         return typed ? item.model_name : next.name || "";
     }
 
+    function variantCheck(item: OrderItemUI) {
+        const variant = findVariant(supplierPrices, item.product_id);
+        const productName = products.find((p) => p.id === item.product_id)?.name || item.product_name;
+        const conflicts = variantConflicts({ variant, productName, color: item.color_name, model: item.model_name });
+        const key = conflictKey(item.product_id, conflicts);
+        return { variant, productName, conflicts, key, confirmed: item.variant_confirmed === key };
+    }
+
+    /** Urun degisince renk alani: otomatik gelen deger yenilenir, elle yazilan korunur ve dogrulatilir. */
+    function colorFor(item: OrderItemUI | undefined, nextProductId: string) {
+        return nextColorValue(item?.color_name ?? "", findVariant(supplierPrices, item?.product_id), findVariant(supplierPrices, nextProductId));
+    }
+
     function applyProductIdToItem(key: string, productId: string) {
         if (!productId) { updateItem(key, { product_id: "", product_name: "" }); return; }
         const hit = products.find((p) => p.id === productId);
@@ -712,7 +734,7 @@ export default function NewOrder() {
         const supplierId = currentItem?.supplier_id || fabricSupplierId;
         const listedCost = supplierCostForProduct(hit, supplierId);
         const type = (normalizeCategory(hit.category) || "diger") as ProductType;
-        updateItem(key, { product_id: hit.id, product_name: hit.name || "", model_name: modelNameFor(currentItem, hit), product_type: type, supplier_id: currentItem?.supplier_id || listedCost.supplierId || "", unit_price: type === "jalousie" ? 0 : safeNumber(hit.unit_price), supplier_cost: listedCost.cost });
+        updateItem(key, { product_id: hit.id, product_name: hit.name || "", model_name: modelNameFor(currentItem, hit), color_name: colorFor(currentItem, hit.id), product_type: type, supplier_id: currentItem?.supplier_id || listedCost.supplierId || "", unit_price: type === "jalousie" ? 0 : safeNumber(hit.unit_price), supplier_cost: listedCost.cost });
     }
 
     function applyProductTypeToItem(key: string, productType: ProductType) {
@@ -721,7 +743,7 @@ export default function NewOrder() {
         if (!item || !product) { updateItem(key, { product_type: productType }); return; }
         const supplierId = item.supplier_id || fabricSupplierId;
         const listedCost = supplierCostForProduct(product, supplierId);
-        updateItem(key, { product_type: productType, product_id: product.id, product_name: product.name || item.product_name, model_name: modelNameFor(item, product), supplier_id: item.supplier_id || listedCost.supplierId || "", unit_price: productType === "jalousie" ? 0 : (item.unit_price || safeNumber(product.unit_price)), supplier_cost: listedCost.cost });
+        updateItem(key, { product_type: productType, product_id: product.id, product_name: product.name || item.product_name, model_name: modelNameFor(item, product), color_name: colorFor(item, product.id), supplier_id: item.supplier_id || listedCost.supplierId || "", unit_price: productType === "jalousie" ? 0 : (item.unit_price || safeNumber(product.unit_price)), supplier_cost: listedCost.cost });
     }
 
     useEffect(() => {
@@ -910,6 +932,8 @@ export default function NewOrder() {
             if (it.product_type !== "dekoratif_ray" && (!it.height_cm || it.height_cm <= 0)) { setErr(`${it.product_name || it.product_type}: Yükseklik 0'dan büyük olmalı`); return; }
             if (!it.qty || it.qty <= 0) { setErr(`${it.product_name || it.product_type}: Miktar 0'dan büyük olmalı`); return; }
         }
+        const unconfirmed = items.findIndex((item) => { const check = variantCheck(item); return check.conflicts.length > 0 && !check.confirmed; });
+        if (unconfirmed >= 0) { setErr(`${unconfirmed + 1}. satır: seçilen varyantla uyuşmayan renk / kod bilgisi var. Kaydetmeden önce doğrulayın.`); return; }
         // Odeme plani taslagini SIPARIS OLUSTURULMADAN ONCE dogrula — kotu
         // taslak yuzunden yarim/celiskili siparis birakilmasin. "Vadesi
         // Belirsiz" secildiyse veya kalan borc yoksa hic dogrulanmaz/plan
@@ -955,7 +979,12 @@ export default function NewOrder() {
             };
             void logAction("order_created", "order", orderId, { source: "new_order" });
 
-            const itemsPayload = itemsComputed.map((it) => ({ order_id: orderId, company_id: companyId, product_type: it.product_type, width_cm: it.width_cm, height_cm: it.height_cm, qty: it.qty, unit_price: it.unit_price, line_total: it.line_total, area_m2: it.area, room: it.room || null, note: [it.product_name, it.model_name, it.color_name].filter(Boolean).join(" / ") || null, fabric_width_cm: it.fabric_width_cm, sewing_allowance_cm: it.product_type === "tul" || it.product_type === "fon" ? 15 : null, calculation_note: it.calculation_note || null, supplier_id: it.supplier_id || fabricSupplierId || null, supplier_unit_cost: it.supplier_cost, supplier_total_cost: it.supplier_total_cost, profit: it.line_total - it.supplier_total_cost, product_options: { rounded_width_cm: it.roundedWidth, rounded_height_cm: it.roundedHeight, product_id: it.product_id, product_name: it.product_name, model_name: it.model_name, color_name: it.color_name, pile: it.pile, mechanism: it.mechanism, control_type: it.control_type } }));
+            // Secilen varyantin rengi ve kodu kaleme yazilir (renk alani bossa varyanttan gelir).
+            const variantItems = itemsComputed.map((it) => {
+                const variant = findVariant(supplierPrices, it.product_id);
+                return { ...it, variant, color_name: it.color_name.trim() || (variant ? variantColorValue(variant) : "") };
+            });
+            const itemsPayload = variantItems.map((it) => ({ order_id: orderId, company_id: companyId, product_type: it.product_type, width_cm: it.width_cm, height_cm: it.height_cm, qty: it.qty, unit_price: it.unit_price, line_total: it.line_total, area_m2: it.area, room: it.room || null, note: [it.product_name, it.model_name, it.color_name].filter(Boolean).join(" / ") || null, fabric_width_cm: it.fabric_width_cm, sewing_allowance_cm: it.product_type === "tul" || it.product_type === "fon" ? 15 : null, calculation_note: it.calculation_note || null, supplier_id: it.supplier_id || fabricSupplierId || null, supplier_unit_cost: it.supplier_cost, supplier_total_cost: it.supplier_total_cost, profit: it.line_total - it.supplier_total_cost, product_options: { rounded_width_cm: it.roundedWidth, rounded_height_cm: it.roundedHeight, product_id: it.product_id, product_name: it.product_name, model_name: it.model_name, color_name: it.color_name, ...(it.variant ? { variant: it.variant, product_code: it.variant.code } : {}), pile: it.pile, mechanism: it.mechanism, control_type: it.control_type } }));
             // Tek tek insert edilir: order_items.select() batch-insert'te DB'nin dönüş sırasını
             // input sırasıyla aynı garanti etmiyor — saha bilgisi fotoğrafını doğru order_item'a
             // bağlamak için insertedItems'ın itemsPayload ile aynı, uygulama tarafından garanti
@@ -1408,6 +1437,14 @@ export default function NewOrder() {
                                         <div className="sm:col-span-1 relative"><input type="number" value={item.unit_price} onChange={(e) => updateItem(item.key, { unit_price: safeNumber(e.target.value) })} className="w-full pl-2 pr-5 py-2.5 rounded-lg border border-slate-200 text-right font-black" /><span className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400">₺</span></div>
                                         <div className="sm:col-span-1 flex items-center justify-center"><button onClick={() => removeItem(item.key)} className="p-2 text-slate-300 hover:text-red-500"><Trash2 size={18} /></button></div>
                                     </div>
+                                    {(() => {
+                                        const check = variantCheck(item);
+                                        return check.variant ? (
+                                            <VariantConflictNotice variant={check.variant} productName={check.productName} conflicts={check.conflicts} confirmed={check.confirmed}
+                                                onUseVariant={() => { updateItem(item.key, { color_name: variantColorValue(check.variant!), model_name: check.productName }); setErr(""); }}
+                                                onKeep={() => { updateItem(item.key, { variant_confirmed: check.key }); setErr(""); }} />
+                                        ) : null;
+                                    })()}
                                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                                         <input value={item.model_name} onChange={(e) => updateItem(item.key, { model_name: e.target.value })} className="w-full px-3 py-2.5 rounded-lg border border-slate-200" placeholder="Model / kartela" />
                                         <input value={item.color_name} onChange={(e) => updateItem(item.key, { color_name: e.target.value })} className="w-full px-3 py-2.5 rounded-lg border border-slate-200" placeholder="Renk / kod" />

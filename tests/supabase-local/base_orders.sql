@@ -14,6 +14,7 @@ alter table public.orders
   add column if not exists installation_cost numeric default 0, add column if not exists profit numeric default 0,
   add column if not exists supplier_total_cost numeric default 0, add column if not exists gross_profit numeric default 0,
   add column if not exists assigned_to uuid, add column if not exists assigned_staff_id uuid,
+  add column if not exists assigned_user_id uuid, add column if not exists created_by uuid, add column if not exists appointment_id uuid,
   add column if not exists payment_due_date date, add column if not exists due_at timestamptz, add column if not exists due_remind_days integer,
   add column if not exists due_done boolean default false, add column if not exists due_done_at timestamptz,
   add constraint orders_customer_fk foreign key (customer_id) references public.customers(id);
@@ -28,6 +29,8 @@ alter table public.order_items
   add column if not exists supplier_id uuid references public.suppliers(id), add column if not exists supplier_unit_cost numeric,
   add column if not exists supplier_total_cost numeric, add column if not exists profit numeric,
   add column if not exists product_options jsonb, add column if not exists supplier_transaction_id uuid;
+
+alter table public.order_items add constraint order_items_order_fk foreign key (order_id) references public.orders(id) on delete cascade;
 
 create table public.installation_jobs (
   id uuid primary key default gen_random_uuid(), company_id uuid references public.companies(id), order_id uuid references public.orders(id),
