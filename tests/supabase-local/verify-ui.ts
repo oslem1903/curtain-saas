@@ -203,7 +203,7 @@ await t("Solo siparis (1.0.24 duzeltmesi): muhasebesiz firmada olusturulur; seci
     const dialogs: string[] = [];
     page.on("dialog", (d) => { dialogs.push(d.message()); void d.accept(); });
     const serverErrors: string[] = [];
-    page.on("response", async (r) => { if (r.status() >= 400 && /\/(orders|order_items|order_payment_plans|order_installments|payments|installation_jobs|employees|company_members|suppliers|products|invoices|supplier_product_prices|rpc\/record_invoice_save)/.test(r.url())) serverErrors.push(`${r.status()} ${r.url().split("/rest/v1/")[1]?.slice(0, 120)}`); });
+    page.on("response", async (r) => { if (r.status() >= 400 && /\/(orders|order_items|order_payment_plans|order_installments|payments|installation_jobs|employees|company_members|suppliers|products|invoices|supplier_product_prices|rpc\/record_invoice_save)\b/.test(r.url())) serverErrors.push(`${r.status()} ${r.url().split("/rest/v1/")[1]?.slice(0, 120)}`); });
     const variant = (n: number) => sql(`select p.id || '|' || p.name from public.products p where p.company_id='${UI}' and p.name like 'Mat Stor · Renk ${n} · Kod % · Kartela: Kartela 01';`).split("|");
     const [id1] = variant(1), [id15, name15] = variant(15), [id7, name7] = variant(7), [id20, name20] = variant(20);
     const cost = page.locator('input[placeholder="Alış maliyeti"]').first();
