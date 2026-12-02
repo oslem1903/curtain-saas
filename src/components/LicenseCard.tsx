@@ -40,6 +40,7 @@ const STATUS_CONFIG: Record<
 };
 
 const MODULE_LABELS: Record<string, string> = {
+    product_import: "Excel ürün aktarımı",
     admin: "Yönetim",
     measurements: "Ölçüler",
     orders: "Siparişler",

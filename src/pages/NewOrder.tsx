@@ -465,7 +465,7 @@ export default function NewOrder() {
                     fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_id,product_name,product_category,unit_cost,color_name,variant_code,product_code").eq("company_id", ctx.company_id).order("id").range(from, to))
                         // Migration 041 / 042 uygulanmamis veritabaninda varyant sutunlari yoktur.
                         .then((res) => res.error && /(color_name|variant_code|product_code)/i.test(String(res.error.message || ""))
-                            ? fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to))
+                            ? fetchAllRows((from, to) => supabase.from("supplier_product_prices").select("supplier_id,product_id,product_name,product_category,unit_cost").eq("company_id", ctx.company_id).order("id").range(from, to))
                             : res),
                 ]);
                 if (!alive) return;

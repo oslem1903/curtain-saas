@@ -18,6 +18,7 @@ import { EmptyState } from "../components/EmptyState";
 import { todayLocalISO } from "../utils/date";
 import { fetchAllRows } from "../utils/fetchAllRows";
 import { SupplierProductImportModal } from "../components/SupplierProductImportModal";
+import { PRODUCT_IMPORT_FLAG } from "../constants/featureFlags";
 import { PRICING_MODES, PRODUCT_CATEGORIES } from "../constants/productOptions";
 
 import { assertRowsDeleted } from "../utils/strictDelete";
@@ -130,8 +131,11 @@ export const Suppliers = () => {
     const nav = useNavigate();
     // Urun ekleme yetkisi, sunucu kuraliyla ayni: yonetici / sahip ve yazma hakki acik firma.
     // Muhasebe tedarikci ve urunleri gorur ama sunucu yazmasini reddeder.
-    const { memberRole, readOnly } = useAuth();
-    const canImportProducts = (memberRole === "admin" || memberRole === "super_admin") && !readOnly && !isAppReadOnly();
+    const { memberRole, readOnly, company } = useAuth();
+    // Varsayilan KAPALI. Sunucu ayari (companies.enabled_modules) firma bazinda acilir; yeni paket gerekmez.
+    // hasModule kullanilmaz: super admin icin her modulu acik sayar.
+    const canImportProducts = Boolean(company?.enabled_modules?.includes(PRODUCT_IMPORT_FLAG))
+        && (memberRole === "admin" || memberRole === "super_admin") && !readOnly && !isAppReadOnly();
     const [suppliers, setSuppliers] = useState<Supplier[]>([]);
     const [balances, setBalances] = useState<SupplierBalance[]>([]);
     const [loading, setLoading] = useState(true);

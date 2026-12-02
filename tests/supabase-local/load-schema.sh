@@ -56,11 +56,13 @@ run supabase_migration_037_order_installation_mode.sql
 awk 'BEGIN{p=0} /^create or replace function public.get_current_auth_context/{p=1} p{print} p && /^grant execute on function public.get_current_auth_context/{exit}' supabase_schema_repair_invites_errors.sql > /tmp/auth_ctx.sql
 run /tmp/auth_ctx.sql
 
+if [ -z "${SKIP_IMPORT:-}" ]; then   # SKIP_IMPORT=1: canlinin bugunku hali (041/042 yok)
 echo "== 041"
 run supabase_migration_041_supplier_product_import.sql
 run supabase_migration_041_supplier_product_import.sql
 echo "== 042"
 run supabase_migration_042_product_variants.sql
 run supabase_migration_042_product_variants.sql
+fi
 sql "notify pgrst, 'reload schema';"
 echo "TAMAM"

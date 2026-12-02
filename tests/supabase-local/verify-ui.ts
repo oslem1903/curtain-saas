@@ -28,6 +28,9 @@ function sql(text: string) {
         { env: { ...process.env, PGPASSWORD: "postgres", PGCLIENTENCODING: "UTF8" }, encoding: "utf8" }).trim();
 }
 
+// Excel aktarimi varsayilan kapalidir; bu senaryolar icin test firmalarinda sunucu ayari acilir.
+sql(`update public.companies set enabled_modules = coalesce(nullif(enabled_modules,'{}'), array['admin','measurements','orders','customers','appointments','suppliers','installation','collections']) || array['product_import']
+     where id in ('${A}','${EXPIRED}','${READONLY}','${LAPSED}','${UI}') and not coalesce('product_import' = any(enabled_modules), false);`);
 // Hazirlik: pasiflestirilen yoneticiyi geri ac; yazma hakki kapali firmalarda goruntulenecek bir urun olsun.
 sql(`update public.company_members set is_active=true where user_id=(select id from auth.users where email='ekip@qa041.test');`);
 for (const [id, restore] of [
@@ -267,7 +270,7 @@ await t("Solo siparis (1.0.24 duzeltmesi): muhasebesiz firmada olusturulur; seci
     console.log("       duzenlenen satir: " + JSON.stringify(edited));
     assert.deepEqual([edited.cost, edited.product_name, edited.model_name, edited.product_id], [119, name20, name20, id20]);
     assert.ok(Math.abs(edited.total - 119 * edited.area * edited.qty) < 0.01);
-    assert.equal(edited.note, `${name20} / ${name20}`, "otomatik not yeni rengi gostermeli");
+    assert.equal(edited.note, `${name20} / ${name20} / Renk 20`, "otomatik not yeni rengi gostermeli");
     assert.equal(item(secondId).cost, 106);
     assert.equal(sql(`select count(*) from public.invoices where company_id='${UI}';`), "0");
 

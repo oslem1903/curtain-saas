@@ -55,7 +55,7 @@ for (const [company, email, readOnly] of [[ACTIVE, ownerMail, false], [READONLY,
     if (created.error) throw new Error(`${email}: ${created.error.message} `);
     const user = created.data.user.id;
     sql(`insert into public.companies(id,name,plan_status,subscription_plan,package_code,trial_start,trial_ends_at,max_users,max_devices,onboarding_completed,enabled_modules)
-           values ('${company}','QA ${target} ${readOnly ? "Salt Okunur" : "Solo"}','trial','trial','solo',now(),now()+interval '7 days',5,10,true,array['admin','measurements','orders','customers','appointments','suppliers','installation','collections']);
+           values ('${company}','QA ${target} ${readOnly ? "Salt Okunur" : "Solo"}','trial','trial','solo',now(),now()+interval '7 days',5,10,true,array['admin','measurements','orders','customers','appointments','suppliers','installation','collections','product_import']);
          insert into public.profiles(user_id,email,full_name,role,is_active) values ('${user}','${email}','QA Sahip','admin',true) on conflict (user_id) do update set role='admin', is_active=true;
          insert into public.company_members(company_id,user_id,role,is_active,is_owner) values ('${company}','${user}','admin',true,true);
          insert into public.suppliers(company_id,name,phone) select '${company}', 'QA Firma ' || lpad(g::text,2,'0'), '0532 000 00 ' || lpad(g::text,2,'0') from generate_series(1,${readOnly ? 1 : 3}) g;`);

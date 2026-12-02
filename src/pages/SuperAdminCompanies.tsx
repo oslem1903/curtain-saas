@@ -14,6 +14,7 @@ import CompanyAccessManager from "../components/CompanyAccessManager";
 import { formatTrialDateTR, isSpecialAccessActive } from "../utils/trialLicense";
 import { type CompanyAdmin, copyText, isMissingRpcError, listCompanyIdentities } from "../utils/superAdminAccess";
 import AssignUserToCompanyModal from "../components/AssignUserToCompanyModal";
+import { PRODUCT_IMPORT_FLAG } from "../constants/featureFlags";
 
 type CompanyStats = {
     id: string;
@@ -96,6 +97,7 @@ const planLabels: Record<string, string> = {
 };
 
 const moduleLabels: Record<string, string> = {
+    product_import: "Excel ürün aktarımı",
     admin: "Yönetici",
     measurements: "Ölçü",
     orders: "Sipariş",
@@ -116,7 +118,7 @@ const moduleLabels: Record<string, string> = {
     branches: "Şubeler",
 };
 
-const editableModules = ["admin", "measurements", "orders", "suppliers", "installation", "accounting", "collections", "staff", "vehicles", "commissions", "warehouse", "catalogs", "reports", "expenses", "profit", "customers", "appointments", "branches"];
+const editableModules = ["admin", "measurements", "orders", "suppliers", "installation", "accounting", "collections", "staff", "vehicles", "commissions", "warehouse", "catalogs", "reports", "expenses", "profit", "customers", "appointments", "branches", PRODUCT_IMPORT_FLAG];
 
 // Firma bazli coklu-rol capability'si. super_admin BURADA ASLA yer almaz --
 // bu, o firmaya lisanslanan tenant rollerinin listesidir, gercek kimlik degil.
