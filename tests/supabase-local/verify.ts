@@ -63,7 +63,7 @@ for (const [key, who] of Object.entries(people)) {
 const companies: Array<[string, string]> = [[A, "QA Aktif Firma"], [EXPIRED, "QA Suresi Dolmus Firma"], [OTHER, "QA Baska Firma"], [LAPSED, "QA Lisansi Bitmis Firma"], [UI, "QA Arayuz Firmasi"]];
 sql([
     ...companies.map(([id, name]) => `insert into public.companies(id,name,plan_status,subscription_plan,package_code,trial_start,trial_ends_at,max_users,max_devices,onboarding_completed,enabled_modules)
-      values ('${id}','${name}','trial','trial','solo',now(),now()+interval '7 days',10,10,true,array['admin','measurements','orders','customers','appointments','suppliers','installation','collections']);`),
+      values ('${id}','${name}','trial','trial','solo',now(),now()+interval '7 days',10,10,true,array['admin','measurements','orders','customers','appointments','suppliers','installation','collections','product_import']);`),
     ...Object.entries(people).map(([key, who]) => `
       insert into public.profiles(user_id,email,full_name,role,is_active) values ('${userIds[key]}','${who.email}','${key}','${who.role}',true)
         on conflict (user_id) do update set role=excluded.role, is_active=true;
@@ -102,6 +102,50 @@ async function singleAddAs(client: SupabaseClient, companyId: string, name: stri
     const result = (r: { error: unknown }) => (r.error ? "red" : "inserted");
     return `${result(product)}/${result(price)}`;
 }
+
+console.log("\n== Ozellik ayari (product_import): dogrudan RPC");
+const BASE_MODULES = "array['admin','measurements','orders','customers','appointments','suppliers','installation','collections']";
+const setModules = (value: string) => sql(`update public.companies set enabled_modules = ${value} where id='${A}';`);
+const rpcDirect = (client: SupabaseClient, name: string) => client.rpc("import_supplier_products", { p_company_id: A, p_rows: [row(A, name)] });
+async function rejectedAsClosed(client: SupabaseClient, name: string) {
+    const before = [count("products", A), count("supplier_product_prices", A)];
+    const { data, error } = await rpcDirect(client, name);
+    assert.equal(data, null);
+    assert.equal(error?.code, "42501");
+    assert.match(error!.message, /aktarımı bu firmada kapalı/);
+    assert.deepEqual([count("products", A), count("supplier_product_prices", A)], before);
+}
+for (const [label, value] of [["ayar listede yok", BASE_MODULES], ["modul listesi bos", "array[]::text[]"], ["modul listesi NULL", "null"]] as const) {
+    await t(`${label}: firma sahibi ve yonetici reddedilir, hicbir kayit eklenmez`, async () => {
+        setModules(value);
+        await rejectedAsClosed(sessions.sahip, `Kapali sahip ${label}`);
+        await rejectedAsClosed(sessions.ekip, `Kapali ekip ${label}`);
+    });
+}
+await t("ayar kapaliyken super admin de reddedilir", async () => {
+    setModules(BASE_MODULES);
+    sql(`update public.profiles set role='super_admin' where user_id='${userIds.baskaFirma}';`);
+    try { await rejectedAsClosed(sessions.baskaFirma, "Super kapali"); }
+    finally { sql(`update public.profiles set role='${people.baskaFirma.role}' where user_id='${userIds.baskaFirma}';`); }
+});
+await t("firma uyesi ayari kendisi acamaz", async () => {
+    setModules(BASE_MODULES);
+    await sessions.sahip.from("companies").update({ enabled_modules: ["admin", "product_import"] }).eq("id", A);
+    assert.equal(sql(`select coalesce('product_import' = any(enabled_modules), false)::text from public.companies where id='${A}';`), "false");
+});
+await t("ayar acik: sahip aktarir; muhasebe ve montajci yine reddedilir", async () => {
+    setModules(`${BASE_MODULES} || array['product_import']`);
+    const before = count("supplier_product_prices", A);
+    const { data, error } = await rpcDirect(sessions.sahip, "Acik sahip");
+    assert.ifError(error);
+    assert.equal((data as Array<{ status: string }>)[0].status, "inserted");
+    for (const key of ["muhasebe", "montajci"]) {
+        const denied = await rpcDirect(sessions[key], `Acik ${key}`);
+        assert.equal(denied.error?.code, "42501");
+        assert.match(denied.error!.message, /yetkiniz yok/);
+    }
+    assert.equal(count("supplier_product_prices", A), before + 1);
+});
 
 console.log("\n== Rol sonuclari");
 const matrix: Array<[string, string, "izin" | "red"]> = [

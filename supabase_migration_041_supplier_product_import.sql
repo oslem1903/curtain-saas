@@ -67,6 +67,10 @@ BEGIN
      ) THEN
     RAISE EXCEPTION 'Bu firmaya ürün ekleme yetkiniz yok ya da firma salt-okunur durumda.' USING ERRCODE = '42501';
   END IF;
+  -- Firma bazli ozellik ayari (varsayilan KAPALI). Rol / abonelik kontrolunun yerine gecmez; super admin de muaf degildir.
+  IF NOT EXISTS (SELECT 1 FROM public.companies c WHERE c.id = p_company_id AND 'product_import' = ANY(c.enabled_modules)) THEN
+    RAISE EXCEPTION 'Excel ürün aktarımı bu firmada kapalı.' USING ERRCODE = '42501';
+  END IF;
   IF p_rows IS NULL OR jsonb_typeof(p_rows) <> 'array' OR jsonb_array_length(p_rows) > 500 THEN
     RAISE EXCEPTION 'Geçersiz istek: tek seferde en fazla 500 satır.' USING ERRCODE = '22023';
   END IF;

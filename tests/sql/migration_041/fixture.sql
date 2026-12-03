@@ -6,7 +6,8 @@ grant usage on schema auth, public to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
 alter default privileges in schema public grant all on tables to anon, authenticated;
 
-create table public.companies(id uuid primary key, name text, writable boolean not null default true);
+create table public.companies(id uuid primary key, name text, writable boolean not null default true,
+  enabled_modules text[] default array['product_import']); -- aktarim ayari; kapali durum verify.ts'de gercek oturumla sinanir
 create table public.profiles(user_id uuid primary key, role text);
 create table public.company_members(company_id uuid, user_id uuid, role text, is_active boolean default true);
 create table public.suppliers(id uuid primary key default gen_random_uuid(), company_id uuid not null references public.companies(id), name text, deleted_at timestamptz);
