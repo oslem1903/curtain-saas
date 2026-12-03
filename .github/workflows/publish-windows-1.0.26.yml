@@ -1,0 +1,30 @@
+name: Publish PerdePRO Windows 1.0.26
+on:
+  push:
+    branches: [release/perdepro-1.0.26-publish]
+    paths: [.github/workflows/publish-windows-1.0.26.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Download and verify the existing Windows build
+        run: |
+          gh run download 46934431801 --repo "$GITHUB_REPOSITORY" --name PerdePRO-1.0.26-Windows
+          echo "2e4e547013bb4f670d07035871aa50c4e15049e68d5e41c400a69b6384f2550e  PerdePRO-Setup-1.0.26.exe" | sha256sum --check
+      - name: Publish verified installer
+        run: |
+          gh release create windows-v1.0.26 PerdePRO-Setup-1.0.26.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --target c40a2637a7cfec5a880874a07164822e46a3b145 \
+            --title "PerdePRO Windows 1.0.26" \
+            --notes "Siparişte seçilen renk, kod ve alış fiyatı tutarlılığı iyileştirildi."
